@@ -175,10 +175,15 @@
         </div>
 
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm lg:col-span-2 print-card">
-          <div class="flex items-center justify-between mb-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div>
               <h3 class="text-sm font-bold text-slate-800">P&amp;L и юнит-экономика по товарам и МП</h3>
               <p class="text-xs text-slate-500">Нажмите на любую строку, чтобы увидеть детализацию операций и FIFO-партий</p>
+            </div>
+            <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium shrink-0">
+              <button type="button" data-pnl-mp="ALL" onclick="setPnlMpFilter('ALL')" class="pnl-mp-btn px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm transition">Все</button>
+              <button type="button" data-pnl-mp="Ozon" onclick="setPnlMpFilter('Ozon')" class="pnl-mp-btn px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 transition">Ozon</button>
+              <button type="button" data-pnl-mp="WB" onclick="setPnlMpFilter('WB')" class="pnl-mp-btn px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 transition">WB</button>
             </div>
           </div>
           <div class="overflow-x-auto">
@@ -798,11 +803,33 @@
       }
 
       // P&L Table
+      renderPnlTable();
+    }
+
+    var pnlMpFilter = "ALL";
+
+    function setPnlMpFilter(mp) {
+      pnlMpFilter = mp;
+      document.querySelectorAll(".pnl-mp-btn").forEach(function (btn) {
+        var active = btn.getAttribute("data-pnl-mp") === mp;
+        btn.className = "pnl-mp-btn px-2.5 py-1 rounded-md transition " + (
+          active ? "bg-white text-slate-900 shadow-sm font-semibold" : "text-slate-600 hover:text-slate-900"
+        );
+      });
+      renderPnlTable();
+    }
+
+    function renderPnlTable() {
       var pnlBody = document.getElementById("pnl-table-body");
-      if (!d.by_product_marketplace.length) {
-        pnlBody.innerHTML = '<tr><td colspan="10" class="py-6 text-center text-slate-400">Нет данных за выбранный период</td></tr>';
+      if (!state.data) return;
+      var rows = state.data.by_product_marketplace || [];
+      if (pnlMpFilter !== "ALL") {
+        rows = rows.filter(function (r) { return r.marketplace === pnlMpFilter; });
+      }
+      if (!rows.length) {
+        pnlBody.innerHTML = '<tr><td colspan="10" class="py-6 text-center text-slate-400">Нет данных для выбранной площадки</td></tr>';
       } else {
-        pnlBody.innerHTML = d.by_product_marketplace.map(function (r) {
+        pnlBody.innerHTML = rows.map(function (r) {
           var mpBadge = r.marketplace === "Ozon" ? "bg-blue-50 text-blue-700" : "bg-purple-50 text-purple-700";
           var profCls = r.profit >= 0 ? "text-emerald-700 font-bold" : "text-rose-600 font-bold";
           return '<tr data-pid="' + r.product_id + '" data-mp="' + escapeHtml(r.marketplace) + '" onclick="openGroupDetail(Number(this.dataset.pid), this.dataset.mp)" class="hover:bg-indigo-50/50 cursor-pointer transition">' +
