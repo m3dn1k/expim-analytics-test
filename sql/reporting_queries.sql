@@ -140,3 +140,61 @@ WHERE s.status = 'completed'
   AND (:date_to IS NULL OR s.sale_date <= :date_to)
   AND (:marketplace IS NULL OR s.marketplace = :marketplace)
 ORDER BY s.sale_date DESC, s.id DESC;
+
+-- name: fifo_range_matching
+-- 4. Чистый SQL-расчёт FIFO через оконные функции и пересечение кумулятивных диапазонов (Set-based FIFO)
+-- Позволяет считать себестоимость миллионов строк внутри БД без императивных циклов в приложении
+WITH batch_ranges AS (
+    SELECT
+        pb.id AS batch_id,
+        pb.product_id,
+        pb.purchase_date,
+        pb.unit_cost,
+        SUM(pb.quantity) OVER (
+            PARTITION BY pb.product_id
+            ORDER BY pb.purchase_date ASC, pb.id ASC
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ) - pb.quantity AS b_start,
+        SUM(pb.quantity) OVER (
+            PARTITION BY pb.product_id
+            ORDER BY pb.purchase_date ASC, pb.id ASC
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ) AS b_end
+    FROM purchase_batches pb
+),
+sale_ranges AS (
+    SELECT
+        s.id AS sale_id,
+        s.product_id,
+        s.sale_date,
+        s.marketplace,
+        SUM(s.quantity) OVER (
+            PARTITION BY s.product_id
+            ORDER BY s.sale_date ASC, s.id ASC
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ) - s.quantity AS s_start,
+        SUM(s.quantity) OVER (
+            PARTITION BY s.product_id
+            ORDER BY s.sale_date ASC, s.id ASC
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+        ) AS s_end
+    FROM sales s
+    WHERE s.status = 'completed'
+)
+SELECT
+    sr.sale_id,
+    sr.product_id,
+    sr.sale_date,
+    sr.marketplace,
+    br.batch_id,
+    br.purchase_date,
+    (MIN(br.b_end, sr.s_end) - MAX(br.b_start, sr.s_start)) AS allocated_qty,
+    ROUND(br.unit_cost, 2) AS unit_cost,
+    ROUND((MIN(br.b_end, sr.s_end) - MAX(br.b_start, sr.s_start)) * br.unit_cost, 2) AS fifo_cost
+FROM sale_ranges sr
+JOIN batch_ranges br
+  ON br.product_id = sr.product_id
+ AND br.b_start < sr.s_end
+ AND sr.s_start < br.b_end
+ AND br.purchase_date <= sr.sale_date
+ORDER BY sr.sale_date ASC, sr.sale_id ASC, br.purchase_date ASC, br.batch_id ASC;

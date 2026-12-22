@@ -1,4 +1,4 @@
-"""Автотесты бизнес-логики FIFO, контрольных цифр ТЗ, API и экспорта отчётов."""
+"""Автотесты бизнес-логики FIFO, контрольных цифр ТЗ, УСН, SQL range FIFO, изоляции сессий и интеграций."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from openpyxl import load_workbook
 
 from app.db import get_connection, init_schema, seed_tz_default
 from app.fifo import InsufficientStockError, recalculate_fifo
-from app.reporting import build_dashboard_report
+from app.reporting import build_dashboard_report, load_named_queries
 
 
 @pytest.fixture()
@@ -40,7 +40,11 @@ def test_tz_default_exact_control_numbers(isolated_db: Path):
         assert s["advertising"] == 330.0
         assert s["total_expenses"] == 1290.0
         assert s["profit"] == 1610.0
+        assert s["tax_amount"] == 0.0
+        assert s["net_profit_after_tax"] == 1610.0
         assert s["margin_pct"] == pytest.approx(23.33, abs=0.01)
+        assert s["drr_pct"] == pytest.approx(4.78, abs=0.01)
+        assert s["roi_pct"] == pytest.approx(40.25, abs=0.01)
         assert s["inventory_units"] == 4
         assert s["inventory_value"] == 2800.0
 
@@ -139,20 +143,70 @@ def test_period_and_marketplace_filtering(isolated_db: Path):
         conn.close()
 
 
+def test_tax_regimes_usn6_and_usn15(isolated_db: Path):
+    """Проверка расчёта налогов УСН 6% и УСН 15%."""
+    conn = get_connection(isolated_db)
+    try:
+        r6 = build_dashboard_report(conn, tax_regime="usn6")["summary"]
+        assert r6["tax_amount"] == 414.0  # 6900 * 6%
+        assert r6["net_profit_after_tax"] == 1196.0  # 1610 - 414
+
+        r15 = build_dashboard_report(conn, tax_regime="usn15")["summary"]
+        assert r15["tax_amount"] == 241.5  # max(69, 1610 * 15% = 241.5)
+        assert r15["net_profit_after_tax"] == 1368.5
+    finally:
+        conn.close()
+
+
+def test_sql_fifo_range_matching_and_valuation_layers(isolated_db: Path):
+    """Чистый SQL-запрос fifo_range_matching (оконные функции) должен дать ровно 4000 ₽ на tz_default."""
+    conn = get_connection(isolated_db)
+    try:
+        queries = load_named_queries()
+        rows = conn.execute(queries["fifo_range_matching"]).fetchall()
+        total_sql_fifo = round(sum(float(r["fifo_cost"]) for r in rows), 2)
+        assert total_sql_fifo == 4000.0
+
+        report = build_dashboard_report(conn)
+        layers = report["valuation_layers"]
+        # 3 партии (in) + 4 аллокации FIFO (out) = 7 слоёв стоимости
+        assert len(layers) == 7
+        assert layers[-1]["cumulative_qty"] == 4
+        assert layers[-1]["cumulative_value"] == 2800.0
+    finally:
+        conn.close()
+
+
 def test_api_endpoints_dataset_switch_and_excel_export(isolated_db: Path):
-    """Проверка FastAPI: дашборд, добавление продажи, переключение демо-набора и валидность Excel."""
+    """Проверка FastAPI: дашборд, продажа, экспорт Excel/CSV, демо-синк и заголовки безопасности."""
     from app.main import app
 
     with TestClient(app) as client:
         r_idx = client.get("/")
         assert r_idx.status_code == 200
         assert "EXPIM Analytics" in r_idx.text
+        assert r_idx.headers.get("x-robots-tag") == "noindex, nofollow"
 
         r_dash = client.get("/api/dashboard")
         assert r_dash.status_code == 200
+        assert r_dash.headers.get("cache-control") == "no-store"
         assert r_dash.json()["summary"]["profit"] == 1610.0
 
-        prod_a_id = r_dash.json()["products"][0]["id"]
+        # Демо-синхронизация (идемпотентность: 1-й раз импортирует 4, 2-й раз пропускает 4 дубля)
+        s1 = client.post("/api/integrations/demo-sync")
+        assert s1.status_code == 200
+        assert s1.json()["imported"] == 4
+        assert s1.json()["skipped_duplicates"] == 0
+
+        s2 = client.post("/api/integrations/demo-sync")
+        assert s2.status_code == 200
+        assert s2.json()["imported"] == 0
+        assert s2.json()["skipped_duplicates"] == 4
+
+        # Сброс к данным ТЗ
+        assert client.post("/api/dataset/switch", json={"dataset": "tz_default"}).status_code == 200
+
+        prod_a_id = client.get("/api/dashboard").json()["products"][0]["id"]
         r_bad = client.post(
             "/api/sales",
             json={
@@ -183,7 +237,7 @@ def test_api_endpoints_dataset_switch_and_excel_export(isolated_db: Path):
         assert r_dash2["summary"]["profit"] == 1610.0 + (1600 - 1000 - 300)
         assert r_dash2["summary"]["inventory_units"] == 3
 
-        r_xlsx = client.get("/api/export/excel")
+        r_xlsx = client.get("/api/export/excel?tax_regime=usn6")
         assert r_xlsx.status_code == 200
         wb = load_workbook(io.BytesIO(r_xlsx.content))
         assert wb.sheetnames == [
@@ -206,3 +260,37 @@ def test_api_endpoints_dataset_switch_and_excel_export(isolated_db: Path):
         assert client.post("/api/dataset/switch", json={"dataset": "tz_default"}).status_code == 200
         reset = client.get("/api/dashboard").json()
         assert reset["summary"]["profit"] == 1610.0
+
+
+def test_per_session_db_isolation_and_wipe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Две разные браузерные сессии имеют физически изолированные SQLite-БД; wipe удаляет файл с диска."""
+    from app.main import app
+
+    monkeypatch.delenv("EXPIM_DB_PATH", raising=False)
+    sessions_dir = tmp_path / "sessions"
+    monkeypatch.setenv("EXPIM_SESSIONS_DIR", str(sessions_dir))
+
+    with TestClient(app) as client_a, TestClient(app) as client_b:
+        # Оба стартуют с чистыми данными ТЗ
+        assert client_a.get("/api/dashboard").json()["summary"]["revenue"] == 6900.0
+        assert client_b.get("/api/dashboard").json()["summary"]["revenue"] == 6900.0
+
+        sid_a = client_a.cookies.get("expim_session")
+        sid_b = client_b.cookies.get("expim_session")
+        assert sid_a and sid_b and sid_a != sid_b
+        assert (sessions_dir / f"{sid_a}.db").exists()
+        assert (sessions_dir / f"{sid_b}.db").exists()
+
+        # Клиент А запускает демо-синк -> его выручка растёт, а у Клиента Б остаётся 6900!
+        sync_res = client_a.post("/api/integrations/demo-sync")
+        assert sync_res.status_code == 200
+        assert client_a.get("/api/dashboard").json()["summary"]["revenue"] > 6900.0
+        assert client_b.get("/api/dashboard").json()["summary"]["revenue"] == 6900.0
+
+        # Клиент А нажимает «Очистить сессию» -> старый файл удалён с диска, выдана новая cookie и чистый tz_default
+        wipe_res = client_a.post("/api/session/wipe")
+        assert wipe_res.status_code == 200
+        assert not (sessions_dir / f"{sid_a}.db").exists()
+        new_sid_a = client_a.cookies.get("expim_session")
+        assert new_sid_a and new_sid_a != sid_a
+        assert client_a.get("/api/dashboard").json()["summary"]["revenue"] == 6900.0

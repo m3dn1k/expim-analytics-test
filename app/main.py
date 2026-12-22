@@ -1,41 +1,112 @@
-"""FastAPI приложение EXPIM Analytics (SaaS-прототип управленческой аналитики)."""
+"""FastAPI приложение EXPIM Analytics v2.0 (изолированные сессии, Ozon/WB read-only API, УСН, FIFO)."""
 
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
+from app.connectors import ConnectorError, sync_demo_pipeline, sync_ozon, sync_wb
 from app.db import (
     BASE_DIR,
+    SESSION_TTL_SECONDS,
+    cleanup_expired_sessions,
     ensure_initialized,
+    generate_session_id,
     get_connection,
+    is_valid_session_id,
     seed_demo_business,
     seed_tz_default,
+    wipe_session_db,
 )
 from app.exports import build_csv_report, build_excel_report
 from app.fifo import InsufficientStockError, recalculate_fifo
 from app.reporting import build_dashboard_report
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+SESSION_COOKIE_NAME = "expim_session"
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    ensure_initialized()
+    if os.environ.get("EXPIM_DB_PATH"):
+        ensure_initialized()
+    else:
+        cleanup_expired_sessions(force=True)
     yield
 
 
 app = FastAPI(
     title="EXPIM Analytics",
-    description="Прототип внутренней системы управленческой аналитики (FIFO, Ozon/WB, P&L)",
-    version="1.0.0",
+    description="Прототип внутренней системы управленческой аналитики (FIFO, Ozon/WB, P&L, v2.0)",
+    version="2.0.0",
     lifespan=lifespan,
 )
+
+
+def _is_https(request: Request) -> bool:
+    return (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+
+
+def _set_session_cookie(response: Response, request: Request, session_id: str) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=session_id,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=_is_https(request),
+        path="/",
+    )
+
+
+@app.middleware("http")
+async def session_and_security_middleware(request: Request, call_next):
+    """Изолирует БД per-session через HttpOnly cookie + выставляет защитные заголовки."""
+    use_sessions = not bool(os.environ.get("EXPIM_DB_PATH"))
+    session_id: str | None = None
+    needs_cookie = False
+
+    if use_sessions:
+        raw_sid = request.cookies.get(SESSION_COOKIE_NAME)
+        if is_valid_session_id(raw_sid):
+            session_id = raw_sid
+        else:
+            session_id = generate_session_id()
+            needs_cookie = True
+            cleanup_expired_sessions()
+        ensure_initialized(session_id=session_id)
+
+    request.state.session_id = session_id
+    request.state.new_session_id = None
+
+    response: Response = await call_next(request)
+
+    # Защитные заголовки (запрет индексации и кэширования API)
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+
+    if use_sessions:
+        override_sid = getattr(request.state, "new_session_id", None)
+        if override_sid:
+            _set_session_cookie(response, request, override_sid)
+        elif needs_cookie and session_id:
+            _set_session_cookie(response, request, session_id)
+
+    return response
+
+
+def _conn_for(request: Request):
+    return get_connection(session_id=getattr(request.state, "session_id", None))
 
 
 # ── Pydantic-схемы запросов ──────────────────────────────────────────────────
@@ -74,6 +145,21 @@ class DatasetSwitch(BaseModel):
     dataset: Literal["tz_default", "demo_business"]
 
 
+class OzonSyncRequest(BaseModel):
+    client_id: str = Field(..., min_length=1, max_length=64)
+    api_key: str = Field(..., min_length=1, max_length=256)
+    date_from: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    auto_seed_opening_stock: bool = True
+
+
+class WbSyncRequest(BaseModel):
+    api_token: str = Field(..., min_length=1, max_length=2048)
+    date_from: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    auto_seed_opening_stock: bool = True
+
+
 # ── Веб-интерфейс ────────────────────────────────────────────────────────────
 
 @app.get("/", response_class=HTMLResponse)
@@ -82,27 +168,106 @@ def serve_index() -> HTMLResponse:
     return HTMLResponse(content=index_path.read_text(encoding="utf-8"))
 
 
-# ── API: Health & Dashboard ──────────────────────────────────────────────────
+# ── API: Health, Session & Dashboard ─────────────────────────────────────────
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "service": "expim-analytics"}
+    return {"status": "ok", "service": "expim-analytics", "version": "2.0.0"}
+
+
+@app.post("/api/session/wipe")
+def wipe_session(request: Request):
+    """Физически удаляет изолированную БД текущей сессии и создаёт чистую."""
+    old_sid = getattr(request.state, "session_id", None)
+    if os.environ.get("EXPIM_DB_PATH"):
+        conn = _conn_for(request)
+        try:
+            with conn:
+                seed_tz_default(conn)
+        finally:
+            conn.close()
+        return {"status": "wiped", "message": "Данные сброшены к чистому состоянию ТЗ."}
+
+    wipe_session_db(old_sid)
+    new_sid = generate_session_id()
+    ensure_initialized(session_id=new_sid)
+    request.state.session_id = new_sid
+    request.state.new_session_id = new_sid
+    return {
+        "status": "wiped",
+        "message": "Изолированная сессия полностью очищена, старая БД удалена с диска.",
+    }
 
 
 @app.get("/api/dashboard")
 def get_dashboard(
+    request: Request,
     date_from: str | None = Query(default=None),
     date_to: str | None = Query(default=None),
     marketplace: str | None = Query(default=None),
+    tax_regime: Literal["none", "usn6", "usn15"] = Query(default="none"),
 ):
-    conn = get_connection()
+    conn = _conn_for(request)
     try:
         return build_dashboard_report(
             conn,
             date_from=date_from,
             date_to=date_to,
             marketplace=marketplace,
+            tax_regime=tax_regime,
         )
+    finally:
+        conn.close()
+
+
+# ── API: Интеграции Ozon / WB (Read-Only, ключи не сохраняются) ──────────────
+
+@app.post("/api/integrations/ozon/sync")
+def integrations_ozon_sync(request: Request, payload: OzonSyncRequest):
+    conn = _conn_for(request)
+    try:
+        return sync_ozon(
+            conn,
+            client_id=payload.client_id,
+            api_key=payload.api_key,
+            date_from=payload.date_from,
+            date_to=payload.date_to,
+            auto_seed_opening_stock=payload.auto_seed_opening_stock,
+        )
+    except ConnectorError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    except InsufficientStockError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@app.post("/api/integrations/wb/sync")
+def integrations_wb_sync(request: Request, payload: WbSyncRequest):
+    conn = _conn_for(request)
+    try:
+        return sync_wb(
+            conn,
+            api_token=payload.api_token,
+            date_from=payload.date_from,
+            date_to=payload.date_to,
+            auto_seed_opening_stock=payload.auto_seed_opening_stock,
+        )
+    except ConnectorError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    except InsufficientStockError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@app.post("/api/integrations/demo-sync")
+def integrations_demo_sync(request: Request):
+    conn = _conn_for(request)
+    try:
+        return sync_demo_pipeline(conn)
+    except InsufficientStockError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
         conn.close()
 
@@ -110,8 +275,8 @@ def get_dashboard(
 # ── API: Товары, Поступления, Продажи ────────────────────────────────────────
 
 @app.get("/api/products")
-def list_products():
-    conn = get_connection()
+def list_products(request: Request):
+    conn = _conn_for(request)
     try:
         rows = conn.execute("SELECT * FROM products ORDER BY id ASC").fetchall()
         return [dict(r) for r in rows]
@@ -120,8 +285,8 @@ def list_products():
 
 
 @app.post("/api/products", status_code=201)
-def create_product(payload: ProductCreate):
-    conn = get_connection()
+def create_product(request: Request, payload: ProductCreate):
+    conn = _conn_for(request)
     try:
         with conn:
             cur = conn.execute(
@@ -147,8 +312,8 @@ def create_product(payload: ProductCreate):
 
 
 @app.post("/api/purchases", status_code=201)
-def create_purchase(payload: PurchaseCreate):
-    conn = get_connection()
+def create_purchase(request: Request, payload: PurchaseCreate):
+    conn = _conn_for(request)
     try:
         with conn:
             pid = payload.product_id
@@ -198,8 +363,8 @@ def create_purchase(payload: PurchaseCreate):
 
 
 @app.delete("/api/purchases/{batch_id}")
-def delete_purchase(batch_id: int):
-    conn = get_connection()
+def delete_purchase(request: Request, batch_id: int):
+    conn = _conn_for(request)
     try:
         with conn:
             exists = conn.execute(
@@ -221,8 +386,8 @@ def delete_purchase(batch_id: int):
 
 
 @app.post("/api/sales", status_code=201)
-def create_sale(payload: SaleCreate):
-    conn = get_connection()
+def create_sale(request: Request, payload: SaleCreate):
+    conn = _conn_for(request)
     try:
         with conn:
             prod = conn.execute(
@@ -264,8 +429,8 @@ def create_sale(payload: SaleCreate):
 
 
 @app.delete("/api/sales/{sale_id}")
-def delete_sale(sale_id: int):
-    conn = get_connection()
+def delete_sale(request: Request, sale_id: int):
+    conn = _conn_for(request)
     try:
         with conn:
             exists = conn.execute(
@@ -283,8 +448,8 @@ def delete_sale(sale_id: int):
 # ── API: Переключение наборов данных (ТЗ / Демо-бизнес) ──────────────────────
 
 @app.post("/api/dataset/switch")
-def switch_dataset(payload: DatasetSwitch):
-    conn = get_connection()
+def switch_dataset(request: Request, payload: DatasetSwitch):
+    conn = _conn_for(request)
     try:
         with conn:
             if payload.dataset == "demo_business":
@@ -300,13 +465,15 @@ def switch_dataset(payload: DatasetSwitch):
 
 @app.get("/api/export/excel")
 def export_excel(
+    request: Request,
     date_from: str | None = Query(default=None),
     date_to: str | None = Query(default=None),
     marketplace: str | None = Query(default=None),
+    tax_regime: Literal["none", "usn6", "usn15"] = Query(default="none"),
 ):
-    conn = get_connection()
+    conn = _conn_for(request)
     try:
-        content = build_excel_report(conn, date_from, date_to, marketplace)
+        content = build_excel_report(conn, date_from, date_to, marketplace, tax_regime=tax_regime)
     finally:
         conn.close()
 
@@ -321,12 +488,13 @@ def export_excel(
 
 @app.get("/api/export/csv")
 def export_csv(
+    request: Request,
     kind: Literal["operations", "inventory"] = Query(default="operations"),
     date_from: str | None = Query(default=None),
     date_to: str | None = Query(default=None),
     marketplace: str | None = Query(default=None),
 ):
-    conn = get_connection()
+    conn = _conn_for(request)
     try:
         content = build_csv_report(conn, kind, date_from, date_to, marketplace)
     finally:
@@ -340,7 +508,7 @@ def export_csv(
     )
 
 
-# ── API: Документация (Задания 1 и 3 + SQL для просмотра прямо в SaaS) ───────
+# ── API: Документация ────────────────────────────────────────────────────────
 
 @app.get("/api/docs")
 def get_docs():

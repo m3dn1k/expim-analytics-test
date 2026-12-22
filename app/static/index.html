@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EXPIM Analytics — Управленческая аналитика и FIFO</title>
+  <title>EXPIM Analytics v2.0 — Управленческая аналитика, FIFO и Ozon/WB</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
@@ -43,13 +43,17 @@
           E
         </div>
         <div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <h1 class="text-lg font-bold tracking-tight text-slate-900">EXPIM Analytics</h1>
             <span id="dataset-badge" class="text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
               Данные ТЗ
             </span>
+            <span title="Ваши данные хранятся в отдельной изолированной SQLite-базе, недоступной другим посетителям, и удаляются автоматически через 2 часа" class="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+              Изолированная сессия
+            </span>
           </div>
-          <p class="text-xs text-slate-500">Управленческий учёт, P&amp;L и расчёт себестоимости FIFO (Ozon / WB)</p>
+          <p class="text-xs text-slate-500">Управленческий учёт, P&amp;L, FIFO, налоги УСН и интеграция Ozon / WB</p>
         </div>
       </div>
 
@@ -80,6 +84,9 @@
       <button class="tab-btn px-3.5 py-1.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition" data-tab="operations" onclick="openTab('operations')">
         Операции (Поступления / Продажи)
       </button>
+      <button class="tab-btn px-3.5 py-1.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition" data-tab="integrations" onclick="openTab('integrations')">
+        Интеграции (Ozon / WB)
+      </button>
       <button class="tab-btn px-3.5 py-1.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition" data-tab="exports" onclick="openTab('exports')">
         Отчёты и выгрузка
       </button>
@@ -95,7 +102,7 @@
   <!-- Main Container -->
   <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
 
-    <!-- Filter Bar (shown on dashboard / operations / exports) -->
+    <!-- Filter Bar -->
     <section id="filter-bar" class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-end justify-between gap-4 no-print">
       <div class="flex flex-wrap items-end gap-3">
         <div>
@@ -114,8 +121,16 @@
             <option value="WB">Wildberries (WB)</option>
           </select>
         </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1">Налоговый режим</label>
+          <select id="f-tax-regime" onchange="loadDashboard()" class="px-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500">
+            <option value="none">Без налога (ТЗ)</option>
+            <option value="usn6">УСН 6% (Доходы)</option>
+            <option value="usn15">УСН 15% (Доходы − Расходы)</option>
+          </select>
+        </div>
         <button onclick="resetFilters()" class="px-3 py-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition">
-          Сбросить фильтры
+          Сбросить
         </button>
       </div>
       <div class="flex items-center gap-2">
@@ -140,19 +155,21 @@
           <div id="kpi-units" class="text-xs text-slate-500 mt-1">Продано: — шт</div>
         </div>
         <div class="bg-white rounded-2xl border border-emerald-200 bg-emerald-50/30 p-4 shadow-sm print-card">
-          <div class="text-xs font-medium text-emerald-700">Чистая прибыль</div>
+          <div id="kpi-profit-label" class="text-xs font-medium text-emerald-700">Чистая прибыль</div>
           <div id="kpi-profit" class="text-2xl font-bold text-emerald-700 mt-1">—</div>
-          <div id="kpi-margin" class="text-xs font-semibold text-emerald-600 mt-1">Маржа: —%</div>
+          <div id="kpi-margin" class="text-xs font-semibold text-emerald-600 mt-1">Маржа: —% • ROI: —%</div>
+          <div id="kpi-tax-sub" class="text-[11px] text-slate-600 mt-1 hidden"></div>
         </div>
         <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm print-card">
           <div class="text-xs font-medium text-slate-500">Себестоимость (FIFO)</div>
           <div id="kpi-cogs" class="text-2xl font-bold text-slate-900 mt-1">—</div>
-          <div class="text-xs text-slate-500 mt-1">Списано по хронологии</div>
+          <div id="kpi-roi-sub" class="text-xs text-slate-500 mt-1">ROI на FIFO: —%</div>
         </div>
         <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm print-card">
           <div class="text-xs font-medium text-slate-500">Расходы МП</div>
           <div id="kpi-expenses" class="text-2xl font-bold text-rose-600 mt-1">—</div>
           <div id="kpi-expenses-sub" class="text-[11px] text-slate-500 mt-1">Ком / Лог / Рек</div>
+          <div id="kpi-drr-sub" class="text-[11px] font-semibold text-rose-500 mt-0.5">ДРР: —%</div>
         </div>
         <div class="bg-white rounded-2xl border border-indigo-200 bg-indigo-50/30 p-4 shadow-sm print-card">
           <div class="text-xs font-medium text-indigo-700">Деньги в остатках</div>
@@ -192,7 +209,7 @@
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm lg:col-span-2 print-card">
           <div class="flex items-center justify-between mb-3">
             <div>
-              <h3 class="text-sm font-bold text-slate-800">P&amp;L по товарам и маркетплейсам</h3>
+              <h3 class="text-sm font-bold text-slate-800">P&amp;L и юнит-экономика по товарам и МП</h3>
               <p class="text-xs text-slate-500">Нажмите на любую строку, чтобы увидеть детализацию операций и FIFO-партий</p>
             </div>
           </div>
@@ -200,14 +217,16 @@
             <table class="min-w-full text-sm">
               <thead>
                 <tr class="border-b border-slate-200 text-left text-xs font-semibold text-slate-500 uppercase">
-                  <th class="py-2 pr-3">Товар</th>
-                  <th class="py-2 px-2">МП</th>
-                  <th class="py-2 px-2 text-right">Шт</th>
-                  <th class="py-2 px-2 text-right">Выручка</th>
-                  <th class="py-2 px-2 text-right">FIFO</th>
-                  <th class="py-2 px-2 text-right">Расходы МП</th>
-                  <th class="py-2 px-2 text-right">Прибыль</th>
-                  <th class="py-2 pl-2 text-right">Маржа</th>
+                  <th class="py-2 pr-2">Товар</th>
+                  <th class="py-2 px-1.5">МП</th>
+                  <th class="py-2 px-1.5 text-right">Шт</th>
+                  <th class="py-2 px-1.5 text-right">Выручка</th>
+                  <th class="py-2 px-1.5 text-right">FIFO</th>
+                  <th class="py-2 px-1.5 text-right">Расходы</th>
+                  <th class="py-2 px-1.5 text-right">Прибыль</th>
+                  <th class="py-2 px-1.5 text-right">Маржа</th>
+                  <th class="py-2 px-1.5 text-right">ДРР</th>
+                  <th class="py-2 pl-1.5 text-right">ROI</th>
                 </tr>
               </thead>
               <tbody id="pnl-table-body" class="divide-y divide-slate-100"></tbody>
@@ -218,14 +237,14 @@
     </section>
 
     <!-- ═══════════════════════════════════════════════════════════════════════
-         TAB 2: ОСТАТКИ И ПАРТИИ (FIFO)
+         TAB 2: ОСТАТКИ И ПАРТИИ (FIFO) + DAYS OF STOCK + VALUATION LAYERS
     ════════════════════════════════════════════════════════════════════════ -->
     <section id="tab-inventory" class="hidden space-y-6">
       <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
         <div class="flex items-center justify-between mb-4">
           <div>
-            <h2 class="text-base font-bold text-slate-900">Сводка остатков по товарам и маппинг SKU</h2>
-            <p class="text-xs text-slate-500">Единый внутренний SKU связывает разные идентификаторы товара на Ozon и Wildberries</p>
+            <h2 class="text-base font-bold text-slate-900">Сводка остатков, маппинг SKU и прогноз Days of Stock</h2>
+            <p class="text-xs text-slate-500">Единый внутренний SKU связывает Ozon и WB + прогноз дней до обнуления остатков (Out-of-Stock)</p>
           </div>
         </div>
         <div class="overflow-x-auto">
@@ -236,9 +255,10 @@
                 <th class="py-2 px-2">Ozon ID</th>
                 <th class="py-2 px-2">WB ID</th>
                 <th class="py-2 px-2 text-right">Поступило</th>
-                <th class="py-2 px-2 text-right">Списано FIFO</th>
+                <th class="py-2 px-2 text-right">Списано</th>
                 <th class="py-2 px-2 text-right">Остаток шт</th>
-                <th class="py-2 px-2 text-right">Ср. цена остатка</th>
+                <th class="py-2 px-2 text-right">Запас (дней)</th>
+                <th class="py-2 px-2 text-right">Ср. цена</th>
                 <th class="py-2 pl-2 text-right">Стоимость остатка</th>
               </tr>
             </thead>
@@ -271,6 +291,30 @@
               </tr>
             </thead>
             <tbody id="inv-batches-body" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Stock Valuation Layers (Odoo style) -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <div class="mb-4">
+          <h2 class="text-base font-bold text-slate-900">Слои стоимости (Stock Valuation Layers, как в Odoo)</h2>
+          <p class="text-xs text-slate-500">Хронологический аудит-журнал каждого движения стоимости склада: приходы (+) и списания по FIFO (−) с накопленным итогом</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="min-w-full text-sm">
+            <thead>
+              <tr class="border-b border-slate-200 text-left text-xs font-semibold text-slate-500 uppercase">
+                <th class="py-2 pr-3">Дата</th>
+                <th class="py-2 px-2">Товар</th>
+                <th class="py-2 px-2">Операция</th>
+                <th class="py-2 px-2 text-right">Δ Кол-во</th>
+                <th class="py-2 px-2 text-right">Цена ед.</th>
+                <th class="py-2 px-2 text-right">Δ Стоимость</th>
+                <th class="py-2 pl-2 text-right">Итого на складе ₽</th>
+              </tr>
+            </thead>
+            <tbody id="valuation-layers-body" class="divide-y divide-slate-100"></tbody>
           </table>
         </div>
       </div>
@@ -313,20 +357,142 @@
     </section>
 
     <!-- ═══════════════════════════════════════════════════════════════════════
-         TAB 4: ОТЧЁТЫ И ВЫГРУЗКА
+         TAB 4: ИНТЕГРАЦИИ (OZON / WB READ-ONLY + ДЕМО-СИНК + WIPE СЕССИИ)
+    ════════════════════════════════════════════════════════════════════════ -->
+    <section id="tab-integrations" class="hidden space-y-6">
+      <!-- Security & Isolation Banner -->
+      <div class="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 flex flex-wrap items-center justify-between gap-4">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 text-emerald-900 font-bold text-sm">
+            <svg class="w-5 h-5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+            Изолированная сессия • API-ключи не сохраняются • Автоудаление через 2 часа • Кнопка мгновенной очистки
+          </div>
+          <p class="text-xs text-emerald-800 leading-relaxed">
+            Вы можете безопасно примерить систему на реальном кабинете Ozon или Wildberries (достаточно <strong>Read-Only</strong> ключа). Ключи передаются только в памяти на время запроса, не пишутся в БД и логи, а загруженные операции хранятся в вашей личной временной SQLite-базе, недоступной другим пользователям.
+          </p>
+        </div>
+        <button onclick="wipeSession()" class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-sm transition shrink-0">
+          Очистить сессию (удалить данные)
+        </button>
+      </div>
+
+      <!-- Sync Result Log -->
+      <div id="sync-log-box" class="hidden rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 text-sm text-indigo-950"></div>
+
+      <!-- 3 Connector Cards -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <!-- Ozon Seller API -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800">Ozon Seller API v3</span>
+              <span class="text-[11px] text-slate-400">Read-Only</span>
+            </div>
+            <h3 class="text-base font-bold text-slate-900">Синхронизация Ozon</h3>
+            <p class="text-xs text-slate-500 mt-1 mb-4">Загружает финансовые транзакции <code>/v3/finance/transaction/list</code> (продажи, комиссии, логистика) идемпотентно.</p>
+            <form onsubmit="submitOzonSync(event)" class="space-y-3 text-xs">
+              <div>
+                <label class="block font-medium text-slate-600 mb-1">Client-Id</label>
+                <input id="oz-client-id" type="text" required placeholder="Например, 123456" autocomplete="off" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div>
+                <label class="block font-medium text-slate-600 mb-1">Api-Key (не сохраняется)</label>
+                <input id="oz-api-key" type="password" required placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" autocomplete="off" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block font-medium text-slate-600 mb-1">С даты</label>
+                  <input id="oz-from" type="date" required value="2026-12-01" class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg" />
+                </div>
+                <div>
+                  <label class="block font-medium text-slate-600 mb-1">По дату</label>
+                  <input id="oz-to" type="date" required value="2026-12-22" class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg" />
+                </div>
+              </div>
+              <label class="flex items-center gap-2 text-slate-600 cursor-pointer pt-1">
+                <input id="oz-seed" type="checkbox" checked class="rounded border-slate-300 text-indigo-600" />
+                <span>Авто-создать стартовый остаток (~45% от цены), если партий ещё нет</span>
+              </label>
+              <button id="btn-oz-sync" type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition">
+                Синхронизировать Ozon
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Wildberries Statistics API -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-800">Wildberries API v5</span>
+              <span class="text-[11px] text-slate-400">Read-Only</span>
+            </div>
+            <h3 class="text-base font-bold text-slate-900">Синхронизация Wildberries</h3>
+            <p class="text-xs text-slate-500 mt-1 mb-4">Загружает отчёт реализации <code>reportDetailByPeriod</code> (продажи, комиссия WB, логистика, nm_id) идемпотентно.</p>
+            <form onsubmit="submitWbSync(event)" class="space-y-3 text-xs">
+              <div>
+                <label class="block font-medium text-slate-600 mb-1">API Token «Статистика» (не сохраняется)</label>
+                <input id="wb-token" type="password" required placeholder="eyJhbGciOi..." autocomplete="off" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block font-medium text-slate-600 mb-1">С даты</label>
+                  <input id="wb-from" type="date" required value="2026-12-01" class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg" />
+                </div>
+                <div>
+                  <label class="block font-medium text-slate-600 mb-1">По дату</label>
+                  <input id="wb-to" type="date" required value="2026-12-22" class="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg" />
+                </div>
+              </div>
+              <label class="flex items-center gap-2 text-slate-600 cursor-pointer pt-1">
+                <input id="wb-seed" type="checkbox" checked class="rounded border-slate-300 text-indigo-600" />
+                <span>Авто-создать стартовый остаток (~45% от цены), если партий ещё нет</span>
+              </label>
+              <button id="btn-wb-sync" type="submit" class="w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold transition">
+                Синхронизировать WB
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Demo Sync (No keys) -->
+        <div class="bg-white rounded-2xl border border-indigo-200 bg-indigo-50/20 p-5 shadow-sm flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800">Без API-ключей</span>
+              <span class="text-[11px] text-slate-400">Идемпотентность</span>
+            </div>
+            <h3 class="text-base font-bold text-slate-900">Демо-синхронизация (Ozon + WB)</h3>
+            <p class="text-xs text-slate-600 mt-1 leading-relaxed">
+              Прогоняет тот же самый боевой идемпотентный пайплайн синхронизации на встроенном ответе API (4 операции Ozon и WB):
+            </p>
+            <ul class="text-xs text-slate-600 mt-3 space-y-1.5 list-disc ml-4">
+              <li><strong>1-й клик:</strong> загрузит 4 новых продажи, создаст недостающие SKU и пересчитает FIFO.</li>
+              <li><strong>2-й клик:</strong> покажет <code>imported: 0, skipped_duplicates: 4</code> — защита от дублей по <code>external_id</code>.</li>
+            </ul>
+          </div>
+          <button id="btn-demo-sync" onclick="runDemoSync()" class="mt-5 w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition">
+            Запустить демо-синхронизацию
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         TAB 5: ОТЧЁТЫ И ВЫГРУЗКА
     ════════════════════════════════════════════════════════════════════════ -->
     <section id="tab-exports" class="hidden space-y-6">
       <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
         <h2 class="text-lg font-bold text-slate-900 mb-1">Выгрузка управленческих отчётов и документов</h2>
-        <p class="text-sm text-slate-500 mb-6">Все файлы формируются в реальном времени с учётом выбранного периода и фильтра по площадке.</p>
+        <p class="text-sm text-slate-500 mb-6">Все файлы формируются в реальном времени с учётом выбранного периода, площадки и налогового режима.</p>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="border border-emerald-200 bg-emerald-50/30 rounded-2xl p-5 flex flex-col justify-between">
             <div>
               <div class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 mb-2">Excel (.xlsx) • 4 листа</div>
-              <h3 class="text-base font-bold text-slate-900">Управленческий P&amp;L + FIFO</h3>
+              <h3 class="text-base font-bold text-slate-900">Управленческий P&amp;L + FIFO + УСН</h3>
               <p class="text-xs text-slate-600 mt-1 leading-relaxed">
-                Полноценная книга Excel для собственника и финдиректора: 1) Сводный P&amp;L и сравнение Ozon/WB, 2) Разрез по товарам с формулами <code>=SUM()</code>, 3) Ведомость остатков по партиям, 4) Реестр продаж с разбивкой FIFO.
+                Полноценная книга Excel: 1) Сводный P&amp;L, налоги УСН, ДРР/ROI и Ozon/WB, 2) Разрез по товарам с формулами <code>=SUM()</code>, 3) Остатки по партиям, 4) Операции с разбивкой FIFO.
               </p>
             </div>
             <button onclick="downloadExcel()" class="mt-4 w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">
@@ -339,7 +505,7 @@
               <div class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 mb-2">CSV (UTF-8 BOM)</div>
               <h3 class="text-base font-bold text-slate-900">Ведомость остатков по партиям</h3>
               <p class="text-xs text-slate-600 mt-1 leading-relaxed">
-                Выгрузка всех закупочных партий с ценами закупки, списанным объёмом и стоимостью остатка — готово для загрузки в 1С, Google Sheets или BI.
+                Выгрузка всех закупочных партий с ценами закупки, списанным объёмом и стоимостью остатка — готово для 1С, Google Sheets или BI.
               </p>
             </div>
             <button onclick="downloadCsv('inventory')" class="mt-4 w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition">
@@ -365,7 +531,7 @@
               <div class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800 mb-2">Печать / PDF</div>
               <h3 class="text-base font-bold text-slate-900">Утренняя сводка собственника</h3>
               <p class="text-xs text-slate-600 mt-1 leading-relaxed">
-                Переключает на дашборд и открывает диалог печати браузера для сохранения в чистый PDF-документ (без лишних кнопок навигации).
+                Переключает на дашборд и открывает диалог печати браузера для сохранения в чистый PDF-документ.
               </p>
             </div>
             <button onclick="printSummary()" class="mt-4 w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition">
@@ -377,7 +543,7 @@
     </section>
 
     <!-- ═══════════════════════════════════════════════════════════════════════
-         TAB 5: АРХИТЕКТУРА И ОТВЕТЫ (ЗАДАНИЯ 1 И 3 + SQL)
+         TAB 6: АРХИТЕКТУРА И ОТВЕТЫ (ЗАДАНИЯ 1 И 3 + SQL)
     ════════════════════════════════════════════════════════════════════════ -->
     <section id="tab-docs" class="hidden space-y-4">
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
@@ -389,7 +555,7 @@
             Задание №3: Эксплуатация, масштабирование и ИИ
           </button>
           <button class="doc-tab-btn pb-3 text-sm text-slate-600" data-doc="reporting_sql" onclick="showDoc('reporting_sql')">
-            SQL-запросы отчётности
+            SQL-запросы (вкл. FIFO по диапазонам)
           </button>
           <button class="doc-tab-btn pb-3 text-sm text-slate-600" data-doc="schema_sql" onclick="showDoc('schema_sql')">
             SQL DDL-схема БД
@@ -403,9 +569,7 @@
 
   </main>
 
-  <!-- ═══════════════════════════════════════════════════════════════════════
-       MODAL: ДЕТАЛИЗАЦИЯ РАСЧЁТА FIFO
-  ════════════════════════════════════════════════════════════════════════ -->
+  <!-- MODAL: ДЕТАЛИЗАЦИЯ FIFO -->
   <div id="modal-detail" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6">
       <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-3 mb-4">
@@ -422,9 +586,7 @@
     </div>
   </div>
 
-  <!-- ═══════════════════════════════════════════════════════════════════════
-       MODAL: НОВОЕ ПОСТУПЛЕНИЕ
-  ════════════════════════════════════════════════════════════════════════ -->
+  <!-- MODAL: НОВОЕ ПОСТУПЛЕНИЕ -->
   <div id="modal-purchase" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6">
       <div class="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
@@ -473,9 +635,7 @@
     </div>
   </div>
 
-  <!-- ═══════════════════════════════════════════════════════════════════════
-       MODAL: НОВАЯ ПРОДАЖА
-  ════════════════════════════════════════════════════════════════════════ -->
+  <!-- MODAL: НОВАЯ ПРОДАЖА -->
   <div id="modal-sale" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6">
       <div class="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
@@ -535,7 +695,7 @@
   <script>
     mermaid.initialize({ startOnLoad: false, theme: "default", securityLevel: "loose" });
 
-    let state = {
+    var state = {
       data: null,
       docs: null,
       activeTab: "dashboard",
@@ -543,34 +703,49 @@
       charts: { products: null, expenses: null },
     };
 
-    const fmtRub = (v) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(Number(v || 0)) + " ₽";
-    const fmtInt = (v) => new Intl.NumberFormat("ru-RU").format(Number(v || 0));
-    const fmtPct = (v) => Number(v || 0).toFixed(2) + "%";
+    function fmtRub(v) {
+      return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(Number(v || 0)) + " ₽";
+    }
+    function fmtInt(v) {
+      return new Intl.NumberFormat("ru-RU").format(Number(v || 0));
+    }
+    function fmtPct(v) {
+      return Number(v || 0).toFixed(2) + "%";
+    }
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
 
-    function showToast(msg, isError = false) {
-      const el = document.getElementById("toast");
+    function showToast(msg, isError) {
+      var el = document.getElementById("toast");
       el.textContent = msg;
       el.className = "fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white transition " +
         (isError ? "bg-rose-600" : "bg-slate-900");
       el.classList.remove("hidden");
       clearTimeout(el._timer);
-      el._timer = setTimeout(() => el.classList.add("hidden"), 4200);
+      el._timer = setTimeout(function () { el.classList.add("hidden"); }, 4500);
     }
 
     function getQueryParams() {
-      const p = new URLSearchParams();
-      const df = document.getElementById("f-date-from").value;
-      const dt = document.getElementById("f-date-to").value;
-      const mp = document.getElementById("f-marketplace").value;
+      var p = new URLSearchParams();
+      var df = document.getElementById("f-date-from").value;
+      var dt = document.getElementById("f-date-to").value;
+      var mp = document.getElementById("f-marketplace").value;
+      var tax = document.getElementById("f-tax-regime").value;
       if (df) p.set("date_from", df);
       if (dt) p.set("date_to", dt);
       if (mp) p.set("marketplace", mp);
+      if (tax && tax !== "none") p.set("tax_regime", tax);
       return p.toString();
     }
 
     async function loadDashboard() {
-      const qs = getQueryParams();
-      const res = await fetch("api/dashboard" + (qs ? "?" + qs : ""));
+      var qs = getQueryParams();
+      var res = await fetch("api/dashboard" + (qs ? "?" + qs : ""));
       if (!res.ok) {
         showToast("Ошибка загрузки данных дашборда", true);
         return;
@@ -580,35 +755,47 @@
     }
 
     function renderAll() {
-      const d = state.data;
+      var d = state.data;
       if (!d) return;
 
-      // Dataset switcher styling
-      const isDemo = d.dataset === "demo_business";
+      var isDemo = d.dataset === "demo_business";
       document.getElementById("dataset-badge").textContent = isDemo ? "Демо-бизнес (6 SKU)" : "Данные ТЗ";
       document.getElementById("btn-ds-tz").className = "px-3 py-1.5 rounded-md transition " + (!isDemo ? "bg-white text-slate-900 shadow-xs font-semibold" : "text-slate-600 hover:text-slate-900");
       document.getElementById("btn-ds-demo").className = "px-3 py-1.5 rounded-md transition " + (isDemo ? "bg-white text-slate-900 shadow-xs font-semibold" : "text-slate-600 hover:text-slate-900");
 
-      // KPIs
-      const s = d.summary;
+      var s = d.summary;
       document.getElementById("kpi-revenue").textContent = fmtRub(s.revenue);
       document.getElementById("kpi-units").textContent = "Продано: " + fmtInt(s.units_sold) + " шт";
-      document.getElementById("kpi-profit").textContent = fmtRub(s.profit);
-      document.getElementById("kpi-margin").textContent = "Маржа: " + fmtPct(s.margin_pct);
       document.getElementById("kpi-cogs").textContent = fmtRub(s.cogs);
+      document.getElementById("kpi-roi-sub").textContent = "ROI на FIFO: " + fmtPct(s.roi_pct);
       document.getElementById("kpi-expenses").textContent = fmtRub(s.total_expenses);
       document.getElementById("kpi-expenses-sub").textContent =
         "Ком " + fmtRub(s.commission) + " • Лог " + fmtRub(s.logistics) + " • Рек " + fmtRub(s.advertising);
+      document.getElementById("kpi-drr-sub").textContent = "ДРР (реклама/выручка): " + fmtPct(s.drr_pct);
       document.getElementById("kpi-inv-value").textContent = fmtRub(s.inventory_value);
       document.getElementById("kpi-inv-units").textContent = "На складе: " + fmtInt(s.inventory_units) + " шт";
 
+      var taxSubEl = document.getElementById("kpi-tax-sub");
+      if (s.tax_regime && s.tax_regime !== "none") {
+        document.getElementById("kpi-profit-label").textContent = "Прибыль после налога (" + (s.tax_regime === "usn6" ? "УСН 6%" : "УСН 15%") + ")";
+        document.getElementById("kpi-profit").textContent = fmtRub(s.net_profit_after_tax);
+        document.getElementById("kpi-margin").textContent = "Чистая маржа: " + fmtPct(s.net_margin_after_tax_pct);
+        taxSubEl.textContent = "До налога: " + fmtRub(s.profit) + " • Налог: " + fmtRub(s.tax_amount);
+        taxSubEl.classList.remove("hidden");
+      } else {
+        document.getElementById("kpi-profit-label").textContent = "Чистая прибыль";
+        document.getElementById("kpi-profit").textContent = fmtRub(s.profit);
+        document.getElementById("kpi-margin").textContent = "Маржа: " + fmtPct(s.margin_pct);
+        taxSubEl.classList.add("hidden");
+      }
+
       // Alerts
-      const alertsEl = document.getElementById("alerts-grid");
+      var alertsEl = document.getElementById("alerts-grid");
       if (!d.alerts.length) {
         alertsEl.innerHTML = '<div class="text-xs text-slate-400">Нет активных сигналов за выбранный период.</div>';
       } else {
-        alertsEl.innerHTML = d.alerts.map((a) => {
-          const styles = a.type === "success"
+        alertsEl.innerHTML = d.alerts.map(function (a) {
+          var styles = a.type === "success"
             ? "border-emerald-200 bg-emerald-50/50 text-emerald-900"
             : a.type === "danger"
             ? "border-rose-200 bg-rose-50/60 text-rose-900"
@@ -621,17 +808,15 @@
       }
 
       // Marketplace Cards
-      const mpEl = document.getElementById("mp-cards");
+      var mpEl = document.getElementById("mp-cards");
       if (!d.by_marketplace.length) {
         mpEl.innerHTML = '<div class="text-xs text-slate-400">Нет продаж за выбранный период.</div>';
       } else {
-        mpEl.innerHTML = d.by_marketplace.map((m) => {
-          const badge = m.marketplace === "Ozon"
-            ? "bg-blue-100 text-blue-800"
-            : "bg-purple-100 text-purple-800";
+        mpEl.innerHTML = d.by_marketplace.map(function (m) {
+          var badge = m.marketplace === "Ozon" ? "bg-blue-100 text-blue-800" : "bg-purple-100 text-purple-800";
           return '<div class="rounded-xl border border-slate-200 p-3.5 space-y-2">' +
             '<div class="flex items-center justify-between">' +
-              '<span class="px-2.5 py-0.5 rounded-full text-xs font-bold ' + badge + '">' + m.marketplace + '</span>' +
+              '<span class="px-2.5 py-0.5 rounded-full text-xs font-bold ' + badge + '">' + escapeHtml(m.marketplace) + '</span>' +
               '<span class="text-xs font-semibold text-slate-500">' + fmtInt(m.units_sold) + ' шт • Маржа ' + fmtPct(m.margin_pct) + '</span>' +
             '</div>' +
             '<div class="grid grid-cols-3 gap-2 text-xs">' +
@@ -644,48 +829,60 @@
       }
 
       // P&L Table
-      const pnlBody = document.getElementById("pnl-table-body");
+      var pnlBody = document.getElementById("pnl-table-body");
       if (!d.by_product_marketplace.length) {
-        pnlBody.innerHTML = '<tr><td colspan="8" class="py-6 text-center text-slate-400">Нет данных за выбранный период</td></tr>';
+        pnlBody.innerHTML = '<tr><td colspan="10" class="py-6 text-center text-slate-400">Нет данных за выбранный период</td></tr>';
       } else {
-        pnlBody.innerHTML = d.by_product_marketplace.map((r) => {
-          const mpBadge = r.marketplace === "Ozon" ? "bg-blue-50 text-blue-700" : "bg-purple-50 text-purple-700";
-          const profCls = r.profit >= 0 ? "text-emerald-700 font-bold" : "text-rose-600 font-bold";
-          return '<tr onclick="openGroupDetail(' + r.product_id + ', \'' + r.marketplace + '\')" class="hover:bg-indigo-50/50 cursor-pointer transition">' +
-            '<td class="py-2.5 pr-3"><div class="font-semibold text-slate-900">' + escapeHtml(r.product_name) + '</div><div class="text-[11px] text-slate-400">' + escapeHtml(r.internal_sku) + '</div></td>' +
-            '<td class="py-2.5 px-2"><span class="px-2 py-0.5 rounded-md text-xs font-semibold ' + mpBadge + '">' + r.marketplace + '</span></td>' +
-            '<td class="py-2.5 px-2 text-right">' + fmtInt(r.units_sold) + '</td>' +
-            '<td class="py-2.5 px-2 text-right font-medium">' + fmtRub(r.revenue) + '</td>' +
-            '<td class="py-2.5 px-2 text-right text-slate-600">' + fmtRub(r.cogs) + '</td>' +
-            '<td class="py-2.5 px-2 text-right text-rose-600">' + fmtRub(r.total_expenses) + '</td>' +
-            '<td class="py-2.5 px-2 text-right ' + profCls + '">' + fmtRub(r.profit) + '</td>' +
-            '<td class="py-2.5 pl-2 text-right font-medium">' + fmtPct(r.margin_pct) + '</td>' +
+        pnlBody.innerHTML = d.by_product_marketplace.map(function (r) {
+          var mpBadge = r.marketplace === "Ozon" ? "bg-blue-50 text-blue-700" : "bg-purple-50 text-purple-700";
+          var profCls = r.profit >= 0 ? "text-emerald-700 font-bold" : "text-rose-600 font-bold";
+          return '<tr data-pid="' + r.product_id + '" data-mp="' + escapeHtml(r.marketplace) + '" onclick="openGroupDetail(Number(this.dataset.pid), this.dataset.mp)" class="hover:bg-indigo-50/50 cursor-pointer transition">' +
+            '<td class="py-2.5 pr-2"><div class="font-semibold text-slate-900">' + escapeHtml(r.product_name) + '</div><div class="text-[11px] text-slate-400">' + escapeHtml(r.internal_sku) + '</div></td>' +
+            '<td class="py-2.5 px-1.5"><span class="px-2 py-0.5 rounded-md text-xs font-semibold ' + mpBadge + '">' + escapeHtml(r.marketplace) + '</span></td>' +
+            '<td class="py-2.5 px-1.5 text-right">' + fmtInt(r.units_sold) + '</td>' +
+            '<td class="py-2.5 px-1.5 text-right font-medium">' + fmtRub(r.revenue) + '</td>' +
+            '<td class="py-2.5 px-1.5 text-right text-slate-600">' + fmtRub(r.cogs) + '</td>' +
+            '<td class="py-2.5 px-1.5 text-right text-rose-600">' + fmtRub(r.total_expenses) + '</td>' +
+            '<td class="py-2.5 px-1.5 text-right ' + profCls + '">' + fmtRub(r.profit) + '</td>' +
+            '<td class="py-2.5 px-1.5 text-right font-medium">' + fmtPct(r.margin_pct) + '</td>' +
+            '<td class="py-2.5 px-1.5 text-right text-xs text-slate-600">' + fmtPct(r.drr_pct) + '</td>' +
+            '<td class="py-2.5 pl-1.5 text-right text-xs font-semibold text-indigo-700">' + fmtPct(r.roi_pct) + '</td>' +
           '</tr>';
         }).join("");
       }
 
-      // Inventory by Product
-      document.getElementById("inv-products-body").innerHTML = d.inventory_by_product.map((p) => {
-        const lowCls = p.remaining_qty <= 2 ? "text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md font-bold" : "font-bold text-slate-900";
+      // Inventory by Product + Days of Stock
+      document.getElementById("inv-products-body").innerHTML = d.inventory_by_product.map(function (p) {
+        var dosBadge = '<span class="text-xs text-slate-400">—</span>';
+        if (p.days_of_stock !== null && p.days_of_stock !== undefined) {
+          if (p.stock_status === "critical") {
+            dosBadge = '<span class="px-2 py-0.5 rounded-md text-xs font-bold bg-rose-100 text-rose-700">' + p.days_of_stock + ' дн • Риск</span>';
+          } else if (p.stock_status === "warning") {
+            dosBadge = '<span class="px-2 py-0.5 rounded-md text-xs font-semibold bg-amber-100 text-amber-800">' + p.days_of_stock + ' дн</span>';
+          } else {
+            dosBadge = '<span class="px-2 py-0.5 rounded-md text-xs font-semibold bg-emerald-100 text-emerald-800">' + p.days_of_stock + ' дн</span>';
+          }
+        }
         return '<tr>' +
           '<td class="py-2.5 pr-3"><div class="font-semibold text-slate-900">' + escapeHtml(p.product_name) + '</div><div class="text-[11px] text-slate-400">' + escapeHtml(p.internal_sku) + '</div></td>' +
           '<td class="py-2.5 px-2 text-xs font-mono text-blue-700">' + escapeHtml(p.ozon_sku) + '</td>' +
           '<td class="py-2.5 px-2 text-xs font-mono text-purple-700">' + escapeHtml(p.wb_sku) + '</td>' +
           '<td class="py-2.5 px-2 text-right">' + fmtInt(p.received_qty) + '</td>' +
           '<td class="py-2.5 px-2 text-right text-slate-500">' + fmtInt(p.allocated_qty) + '</td>' +
-          '<td class="py-2.5 px-2 text-right"><span class="' + lowCls + '">' + fmtInt(p.remaining_qty) + ' шт</span></td>' +
+          '<td class="py-2.5 px-2 text-right font-bold">' + fmtInt(p.remaining_qty) + ' шт</td>' +
+          '<td class="py-2.5 px-2 text-right">' + dosBadge + '</td>' +
           '<td class="py-2.5 px-2 text-right text-slate-600">' + fmtRub(p.avg_remaining_cost) + '</td>' +
           '<td class="py-2.5 pl-2 text-right font-bold text-indigo-700">' + fmtRub(p.remaining_value) + '</td>' +
         '</tr>';
       }).join("");
 
       // Inventory Batches
-      document.getElementById("inv-batches-body").innerHTML = d.inventory_batches.map((b) => {
-        const remBadge = b.remaining_qty === 0
+      document.getElementById("inv-batches-body").innerHTML = d.inventory_batches.map(function (b) {
+        var remBadge = b.remaining_qty === 0
           ? '<span class="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-500">0 (списана)</span>'
           : '<span class="font-bold text-emerald-700">' + fmtInt(b.remaining_qty) + ' шт</span>';
         return '<tr>' +
-          '<td class="py-2.5 pr-3 font-mono text-xs text-slate-600">' + b.purchase_date + '</td>' +
+          '<td class="py-2.5 pr-3 font-mono text-xs text-slate-600">' + escapeHtml(b.purchase_date) + '</td>' +
           '<td class="py-2.5 px-2 font-medium text-slate-900">' + escapeHtml(b.product_name) + '</td>' +
           '<td class="py-2.5 px-2 text-xs text-slate-500">' + escapeHtml(b.supplier) + '</td>' +
           '<td class="py-2.5 px-2 text-right font-medium">' + fmtRub(b.unit_cost) + '</td>' +
@@ -699,17 +896,38 @@
         '</tr>';
       }).join("");
 
+      // Valuation Layers
+      var vlBody = document.getElementById("valuation-layers-body");
+      if (!d.valuation_layers || !d.valuation_layers.length) {
+        vlBody.innerHTML = '<tr><td colspan="7" class="py-4 text-center text-slate-400">Нет движений</td></tr>';
+      } else {
+        vlBody.innerHTML = d.valuation_layers.map(function (v) {
+          var isIn = v.movement_type === "in";
+          var qtyCls = isIn ? "text-emerald-700 font-semibold" : "text-rose-600 font-semibold";
+          var sign = isIn ? "+" : "";
+          return '<tr>' +
+            '<td class="py-2 pr-3 font-mono text-xs text-slate-600">' + escapeHtml(v.event_date) + '</td>' +
+            '<td class="py-2 px-2 font-medium text-slate-900">' + escapeHtml(v.product_name) + '</td>' +
+            '<td class="py-2 px-2 text-xs text-slate-600">' + escapeHtml(v.label) + '</td>' +
+            '<td class="py-2 px-2 text-right ' + qtyCls + '">' + sign + fmtInt(v.qty_delta) + ' шт</td>' +
+            '<td class="py-2 px-2 text-right text-slate-600">' + fmtRub(v.unit_cost) + '</td>' +
+            '<td class="py-2 px-2 text-right ' + qtyCls + '">' + sign + fmtRub(v.value_delta) + '</td>' +
+            '<td class="py-2 pl-2 text-right font-bold text-slate-800">' + fmtRub(v.cumulative_value) + '</td>' +
+          '</tr>';
+        }).join("");
+      }
+
       // Sales Table
-      const salesBody = document.getElementById("sales-table-body");
+      var salesBody = document.getElementById("sales-table-body");
       if (!d.sales.length) {
         salesBody.innerHTML = '<tr><td colspan="9" class="py-6 text-center text-slate-400">Нет продаж за выбранный период</td></tr>';
       } else {
-        salesBody.innerHTML = d.sales.map((op) => {
-          const mpBadge = op.marketplace === "Ozon" ? "bg-blue-50 text-blue-700" : "bg-purple-50 text-purple-700";
-          const profCls = op.profit >= 0 ? "text-emerald-700 font-bold" : "text-rose-600 font-bold";
+        salesBody.innerHTML = d.sales.map(function (op) {
+          var mpBadge = op.marketplace === "Ozon" ? "bg-blue-50 text-blue-700" : "bg-purple-50 text-purple-700";
+          var profCls = op.profit >= 0 ? "text-emerald-700 font-bold" : "text-rose-600 font-bold";
           return '<tr>' +
-            '<td class="py-2.5 pr-2 font-mono text-xs text-slate-600">' + op.sale_date + '</td>' +
-            '<td class="py-2.5 px-2"><span class="px-2 py-0.5 rounded-md text-xs font-semibold ' + mpBadge + '">' + op.marketplace + '</span></td>' +
+            '<td class="py-2.5 pr-2 font-mono text-xs text-slate-600">' + escapeHtml(op.sale_date) + '</td>' +
+            '<td class="py-2.5 px-2"><span class="px-2 py-0.5 rounded-md text-xs font-semibold ' + mpBadge + '">' + escapeHtml(op.marketplace) + '</span></td>' +
             '<td class="py-2.5 px-2 font-medium text-slate-900">' + escapeHtml(op.product_name) + '</td>' +
             '<td class="py-2.5 px-2 text-right">' + fmtInt(op.quantity) + ' × ' + fmtRub(op.unit_price) + '</td>' +
             '<td class="py-2.5 px-2 text-right font-medium">' + fmtRub(op.revenue) + '</td>' +
@@ -729,16 +947,16 @@
     }
 
     function renderCharts(d) {
-      const ctxP = document.getElementById("chart-products");
+      var ctxP = document.getElementById("chart-products");
       if (state.charts.products) state.charts.products.destroy();
       state.charts.products = new Chart(ctxP, {
         type: "bar",
         data: {
-          labels: d.by_product.map((p) => p.product_name),
+          labels: d.by_product.map(function (p) { return p.product_name; }),
           datasets: [
-            { label: "Выручка", data: d.by_product.map((p) => p.revenue), backgroundColor: "#6366f1", borderRadius: 6 },
-            { label: "FIFO COGS", data: d.by_product.map((p) => p.cogs), backgroundColor: "#94a3b8", borderRadius: 6 },
-            { label: "Прибыль", data: d.by_product.map((p) => p.profit), backgroundColor: "#10b981", borderRadius: 6 },
+            { label: "Выручка", data: d.by_product.map(function (p) { return p.revenue; }), backgroundColor: "#6366f1", borderRadius: 6 },
+            { label: "FIFO COGS", data: d.by_product.map(function (p) { return p.cogs; }), backgroundColor: "#94a3b8", borderRadius: 6 },
+            { label: "Прибыль", data: d.by_product.map(function (p) { return p.profit; }), backgroundColor: "#10b981", borderRadius: 6 },
           ],
         },
         options: {
@@ -749,9 +967,9 @@
         },
       });
 
-      const ctxE = document.getElementById("chart-expenses");
+      var ctxE = document.getElementById("chart-expenses");
       if (state.charts.expenses) state.charts.expenses.destroy();
-      const s = d.summary;
+      var s = d.summary;
       state.charts.expenses = new Chart(ctxE, {
         type: "doughnut",
         data: {
@@ -772,35 +990,146 @@
     }
 
     function populateProductSelects(products) {
-      const pSel = document.getElementById("p-product");
-      const sSel = document.getElementById("s-product");
-      const opts = products.map((p) => '<option value="' + p.id + '">' + escapeHtml(p.name) + ' (' + escapeHtml(p.internal_sku) + ')</option>').join("");
+      var pSel = document.getElementById("p-product");
+      var sSel = document.getElementById("s-product");
+      var opts = products.map(function (p) {
+        return '<option value="' + p.id + '">' + escapeHtml(p.name) + ' (' + escapeHtml(p.internal_sku) + ')</option>';
+      }).join("");
       pSel.innerHTML = opts + '<option value="__new__">+ Создать новый товар...</option>';
       sSel.innerHTML = opts;
       toggleNewProductFields();
     }
 
     function toggleNewProductFields() {
-      const isNew = document.getElementById("p-product").value === "__new__";
+      var isNew = document.getElementById("p-product").value === "__new__";
       document.getElementById("new-product-fields").classList.toggle("hidden", !isNew);
+    }
+
+    // ── Integrations & Session Wipe ──────────────────────────────────────────
+    function showSyncResult(res) {
+      var box = document.getElementById("sync-log-box");
+      box.innerHTML =
+        '<div class="font-bold text-indigo-900">Синхронизация завершена: ' + escapeHtml(res.marketplace) + '</div>' +
+        '<div class="mt-1 flex flex-wrap gap-4 text-xs">' +
+          '<span>Импортировано продаж: <strong>' + fmtInt(res.imported) + '</strong></span>' +
+          '<span>Пропущено дублей: <strong>' + fmtInt(res.skipped_duplicates) + '</strong></span>' +
+          '<span>Новых SKU: <strong>' + fmtInt(res.products_created) + '</strong></span>' +
+          '<span>Стартовых партий: <strong>' + fmtInt(res.opening_batches_created) + '</strong></span>' +
+          '<span>Выручка: <strong>' + fmtRub(res.total_revenue) + '</strong></span>' +
+        '</div>' +
+        (res.note ? '<div class="mt-1.5 text-xs text-indigo-800">' + escapeHtml(res.note) + '</div>' : '');
+      box.classList.remove("hidden");
+    }
+
+    async function submitOzonSync(e) {
+      e.preventDefault();
+      var btn = document.getElementById("btn-oz-sync");
+      btn.disabled = true;
+      btn.textContent = "Синхронизация Ozon...";
+      try {
+        var res = await fetch("api/integrations/ozon/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_id: document.getElementById("oz-client-id").value,
+            api_key: document.getElementById("oz-api-key").value,
+            date_from: document.getElementById("oz-from").value,
+            date_to: document.getElementById("oz-to").value,
+            auto_seed_opening_stock: document.getElementById("oz-seed").checked,
+          }),
+        });
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || "Ошибка синхронизации Ozon", true);
+          return;
+        }
+        showSyncResult(data);
+        showToast("Ozon синхронизирован: +" + data.imported + " операций");
+        await loadDashboard();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Синхронизировать Ozon";
+      }
+    }
+
+    async function submitWbSync(e) {
+      e.preventDefault();
+      var btn = document.getElementById("btn-wb-sync");
+      btn.disabled = true;
+      btn.textContent = "Синхронизация WB...";
+      try {
+        var res = await fetch("api/integrations/wb/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            api_token: document.getElementById("wb-token").value,
+            date_from: document.getElementById("wb-from").value,
+            date_to: document.getElementById("wb-to").value,
+            auto_seed_opening_stock: document.getElementById("wb-seed").checked,
+          }),
+        });
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || "Ошибка синхронизации WB", true);
+          return;
+        }
+        showSyncResult(data);
+        showToast("Wildberries синхронизирован: +" + data.imported + " операций");
+        await loadDashboard();
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Синхронизировать WB";
+      }
+    }
+
+    async function runDemoSync() {
+      var btn = document.getElementById("btn-demo-sync");
+      btn.disabled = true;
+      try {
+        var res = await fetch("api/integrations/demo-sync", { method: "POST" });
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          showToast(data.detail || "Ошибка демо-синхронизации", true);
+          return;
+        }
+        showSyncResult(data);
+        showToast(data.imported > 0 ? "Демо-синк: импортировано " + data.imported + " операций" : "Идемпотентность: все " + data.skipped_duplicates + " дублей пропущены");
+        await loadDashboard();
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function wipeSession() {
+      var res = await fetch("api/session/wipe", { method: "POST" });
+      if (!res.ok) {
+        showToast("Не удалось очистить сессию", true);
+        return;
+      }
+      document.getElementById("sync-log-box").classList.add("hidden");
+      document.getElementById("oz-api-key").value = "";
+      document.getElementById("wb-token").value = "";
+      resetFilters(false);
+      showToast("Сессия очищена: ваша БД удалена с диска, загружены чистые данные ТЗ.");
+      await loadDashboard();
     }
 
     // ── Modals & Details ─────────────────────────────────────────────────────
     function openSaleDetail(saleId) {
-      const op = state.data.sales.find((s) => s.sale_id === saleId);
+      var op = state.data.sales.find(function (s) { return s.sale_id === saleId; });
       if (!op) return;
       document.getElementById("detail-title").textContent = "Детализация FIFO: " + op.product_name + " (" + op.marketplace + ")";
       document.getElementById("detail-subtitle").textContent = "Дата продажи: " + op.sale_date + " • Операция #" + op.sale_id;
 
-      const allocRows = op.allocations.map((a) =>
-        '<tr>' +
-          '<td class="py-1.5 pr-2 font-mono text-xs">' + a.purchase_date + '</td>' +
+      var allocRows = op.allocations.map(function (a) {
+        return '<tr>' +
+          '<td class="py-1.5 pr-2 font-mono text-xs">' + escapeHtml(a.purchase_date) + '</td>' +
           '<td class="py-1.5 px-2 text-xs text-slate-600">Партия #' + a.batch_id + ' (' + escapeHtml(a.supplier) + ')</td>' +
           '<td class="py-1.5 px-2 text-right">' + fmtInt(a.quantity) + ' шт</td>' +
           '<td class="py-1.5 px-2 text-right">' + fmtRub(a.unit_cost) + '</td>' +
           '<td class="py-1.5 pl-2 text-right font-semibold">' + fmtRub(a.total_cost) + '</td>' +
-        '</tr>'
-      ).join("");
+        '</tr>';
+      }).join("");
 
       document.getElementById("detail-body").innerHTML =
         '<div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">' +
@@ -825,16 +1154,16 @@
     }
 
     function openGroupDetail(productId, marketplace) {
-      const ops = state.data.sales.filter((s) => s.product_id === productId && s.marketplace === marketplace);
-      const row = state.data.by_product_marketplace.find((r) => r.product_id === productId && r.marketplace === marketplace);
+      var ops = state.data.sales.filter(function (s) { return s.product_id === productId && s.marketplace === marketplace; });
+      var row = state.data.by_product_marketplace.find(function (r) { return r.product_id === productId && r.marketplace === marketplace; });
       if (!row) return;
       document.getElementById("detail-title").textContent = row.product_name + " на " + marketplace;
       document.getElementById("detail-subtitle").textContent = "Операций в периоде: " + ops.length + " • Продано: " + row.units_sold + " шт";
 
-      const opsHtml = ops.map((op) =>
-        '<div class="p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">' +
+      var opsHtml = ops.map(function (op) {
+        return '<div class="p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">' +
           '<div>' +
-            '<div class="font-semibold text-slate-900">' + op.sale_date + ' — ' + op.quantity + ' шт × ' + fmtRub(op.unit_price) + ' = ' + fmtRub(op.revenue) + '</div>' +
+            '<div class="font-semibold text-slate-900">' + escapeHtml(op.sale_date) + ' — ' + op.quantity + ' шт × ' + fmtRub(op.unit_price) + ' = ' + fmtRub(op.revenue) + '</div>' +
             '<div class="text-xs text-slate-500 mt-0.5">FIFO: ' + escapeHtml(op.fifo_breakdown) + ' (итого ' + fmtRub(op.cogs) + ')</div>' +
             '<div class="text-xs text-slate-500">Расходы: Ком ' + fmtRub(op.commission) + ' + Лог ' + fmtRub(op.logistics) + ' + Рек ' + fmtRub(op.advertising) + '</div>' +
           '</div>' +
@@ -842,8 +1171,8 @@
             '<div class="font-bold ' + (op.profit >= 0 ? 'text-emerald-700' : 'text-rose-600') + '">' + fmtRub(op.profit) + '</div>' +
             '<div class="text-xs text-slate-400">Маржа ' + fmtPct(op.margin_pct) + '</div>' +
           '</div>' +
-        '</div>'
-      ).join("");
+        '</div>';
+      }).join("");
 
       document.getElementById("detail-body").innerHTML =
         '<div class="grid grid-cols-4 gap-2 text-center p-3 rounded-xl bg-indigo-50/60 border border-indigo-100">' +
@@ -863,8 +1192,8 @@
 
     async function submitPurchase(e) {
       e.preventDefault();
-      const prodVal = document.getElementById("p-product").value;
-      const body = {
+      var prodVal = document.getElementById("p-product").value;
+      var body = {
         product_id: prodVal === "__new__" ? null : Number(prodVal),
         new_product_name: prodVal === "__new__" ? document.getElementById("p-new-name").value : null,
         new_product_sku: prodVal === "__new__" ? document.getElementById("p-new-sku").value : null,
@@ -873,13 +1202,13 @@
         unit_cost: Number(document.getElementById("p-cost").value),
         supplier: document.getElementById("p-supplier").value,
       };
-      const res = await fetch("api/purchases", {
+      var res = await fetch("api/purchases", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
+        var err = await res.json().catch(function () { return {}; });
         showToast(err.detail || "Ошибка добавления поступления", true);
         return;
       }
@@ -890,7 +1219,7 @@
 
     async function submitSale(e) {
       e.preventDefault();
-      const body = {
+      var body = {
         product_id: Number(document.getElementById("s-product").value),
         marketplace: document.getElementById("s-mp").value,
         sale_date: document.getElementById("s-date").value,
@@ -900,13 +1229,13 @@
         logistics: Number(document.getElementById("s-log").value || 0),
         advertising: Number(document.getElementById("s-ads").value || 0),
       };
-      const res = await fetch("api/sales", {
+      var res = await fetch("api/sales", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
+        var err = await res.json().catch(function () { return {}; });
         showToast(err.detail || "Ошибка проведения продажи", true);
         return;
       }
@@ -916,9 +1245,9 @@
     }
 
     async function deletePurchase(id) {
-      const res = await fetch("api/purchases/" + id, { method: "DELETE" });
+      var res = await fetch("api/purchases/" + id, { method: "DELETE" });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
+        var err = await res.json().catch(function () { return {}; });
         showToast(err.detail || "Невозможно удалить партию", true);
         return;
       }
@@ -927,7 +1256,7 @@
     }
 
     async function deleteSale(id) {
-      const res = await fetch("api/sales/" + id, { method: "DELETE" });
+      var res = await fetch("api/sales/" + id, { method: "DELETE" });
       if (!res.ok) {
         showToast("Ошибка удаления продажи", true);
         return;
@@ -937,10 +1266,10 @@
     }
 
     async function switchDataset(dataset) {
-      const res = await fetch("api/dataset/switch", {
+      var res = await fetch("api/dataset/switch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dataset }),
+        body: JSON.stringify({ dataset: dataset }),
       });
       if (!res.ok) {
         showToast("Не удалось переключить набор данных", true);
@@ -951,44 +1280,45 @@
       await loadDashboard();
     }
 
-    function resetFilters(reload = true) {
+    function resetFilters(reload) {
+      if (reload === undefined) reload = true;
       document.getElementById("f-date-from").value = "";
       document.getElementById("f-date-to").value = "";
       document.getElementById("f-marketplace").value = "";
+      document.getElementById("f-tax-regime").value = "none";
       if (reload) loadDashboard();
     }
 
     function downloadExcel() {
-      const qs = getQueryParams();
+      var qs = getQueryParams();
       window.location.href = "api/export/excel" + (qs ? "?" + qs : "");
     }
 
     function downloadCsv(kind) {
-      const qs = getQueryParams();
+      var qs = getQueryParams();
       window.location.href = "api/export/csv?kind=" + encodeURIComponent(kind) + (qs ? "&" + qs : "");
     }
 
     function printSummary() {
       openTab("dashboard");
-      setTimeout(() => window.print(), 250);
+      setTimeout(function () { window.print(); }, 250);
     }
 
-    // ── Tabs & Docs ──────────────────────────────────────────────────────────
     function openTab(tabName) {
       state.activeTab = tabName;
-      ["dashboard", "inventory", "operations", "exports", "docs"].forEach((t) => {
+      ["dashboard", "inventory", "operations", "integrations", "exports", "docs"].forEach(function (t) {
         document.getElementById("tab-" + t).classList.toggle("hidden", t !== tabName);
       });
-      document.querySelectorAll(".tab-btn").forEach((btn) => {
+      document.querySelectorAll(".tab-btn").forEach(function (btn) {
         btn.classList.toggle("active", btn.dataset.tab === tabName);
       });
-      document.getElementById("filter-bar").classList.toggle("hidden", tabName === "docs");
+      document.getElementById("filter-bar").classList.toggle("hidden", tabName === "docs" || tabName === "integrations");
       if (tabName === "docs") loadDocs();
     }
 
     async function loadDocs() {
       if (!state.docs) {
-        const res = await fetch("api/docs");
+        var res = await fetch("api/docs");
         if (res.ok) state.docs = await res.json();
       }
       showDoc(state.activeDoc);
@@ -996,32 +1326,31 @@
 
     async function showDoc(docKey) {
       state.activeDoc = docKey;
-      document.querySelectorAll(".doc-tab-btn").forEach((b) => {
+      document.querySelectorAll(".doc-tab-btn").forEach(function (b) {
         b.classList.toggle("active", b.dataset.doc === docKey);
       });
-      const el = document.getElementById("doc-content");
+      var el = document.getElementById("doc-content");
       if (!state.docs) return;
 
       if (docKey === "reporting_sql" || docKey === "schema_sql") {
-        const raw = state.docs[docKey] || "";
+        var raw = state.docs[docKey] || "";
         el.innerHTML = "<pre><code>" + escapeHtml(raw) + "</code></pre>";
         return;
       }
 
-      const md = state.docs[docKey] || "";
+      var md = state.docs[docKey] || "";
       el.innerHTML = marked.parse(md);
 
-      // Render Mermaid blocks
-      const codeBlocks = el.querySelectorAll("pre code.language-mermaid");
-      for (let i = 0; i < codeBlocks.length; i++) {
-        const codeEl = codeBlocks[i];
-        const pre = codeEl.parentElement;
-        const graphDef = codeEl.textContent;
-        const wrapper = document.createElement("div");
+      var codeBlocks = el.querySelectorAll("pre code.language-mermaid");
+      for (var i = 0; i < codeBlocks.length; i++) {
+        var codeEl = codeBlocks[i];
+        var pre = codeEl.parentElement;
+        var graphDef = codeEl.textContent;
+        var wrapper = document.createElement("div");
         wrapper.className = "mermaid-box";
         try {
-          const { svg } = await mermaid.render("mmd-" + docKey + "-" + i + "-" + Date.now(), graphDef);
-          wrapper.innerHTML = svg;
+          var rendered = await mermaid.render("mmd-" + docKey + "-" + i + "-" + Date.now(), graphDef);
+          wrapper.innerHTML = rendered.svg;
           pre.replaceWith(wrapper);
         } catch (err) {
           console.error("Mermaid render error:", err);
@@ -1029,15 +1358,6 @@
       }
     }
 
-    function escapeHtml(str) {
-      return String(str || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
-
-    // Initial boot
     loadDashboard();
   </script>
 </body>

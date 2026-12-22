@@ -59,11 +59,14 @@ def build_excel_report(
     date_from: str | None = None,
     date_to: str | None = None,
     marketplace: str | None = None,
+    tax_regime: str = "none",
 ) -> bytes:
     """Генерирует 4-листовой управленческий Excel-отчёт P&L + FIFO."""
-    data = build_dashboard_report(conn, date_from, date_to, marketplace)
+    data = build_dashboard_report(conn, date_from, date_to, marketplace, tax_regime=tax_regime)
     s = data["summary"]
     wb = Workbook()
+
+    tax_labels = {"none": "Без налога (ТЗ)", "usn6": "УСН 6% (доходы)", "usn15": "УСН 15% (доходы − расходы)"}
 
     # ── Лист 1: Управленческий P&L ───────────────────────────────────────────
     ws1 = wb.active
@@ -73,7 +76,10 @@ def build_excel_report(
 
     period_label = f"{date_from or 'начало'} — {date_to or 'конец'}"
     mp_label = marketplace or "Все площадки (Ozon + WB)"
-    ws1["A2"] = f"Период: {period_label} | Площадка: {mp_label} | Сформирован: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
+    ws1["A2"] = (
+        f"Период: {period_label} | Площадка: {mp_label} | "
+        f"Налоги: {tax_labels.get(tax_regime, tax_regime)} | Сформирован: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
+    )
     ws1["A2"].font = Font(name="Calibri", size=10, italic=True, color="475569")
 
     ws1.append([])
@@ -85,27 +91,32 @@ def build_excel_report(
         ("Себестоимость (FIFO)", s["cogs"], RUB_FMT, "Списание строго по хронологии партий"),
         ("Комиссия маркетплейсов", s["commission"], RUB_FMT, "Комиссия Ozon / WB"),
         ("Логистика маркетплейсов", s["logistics"], RUB_FMT, "Доставка и обработка"),
-        ("Реклама и продвижение", s["advertising"], RUB_FMT, "Рекламные кампании МП"),
+        ("Реклама и продвижение", s["advertising"], RUB_FMT, f"ДРР: {s['drr_pct']:.2f}% от выручки"),
         ("Итого расходы МП", s["total_expenses"], RUB_FMT, "Комиссия + Логистика + Реклама"),
-        ("Чистая прибыль", s["profit"], RUB_FMT, "Выручка − FIFO − Расходы МП"),
+        ("Чистая прибыль", s["profit"], RUB_FMT, f"ROI на FIFO: {s['roi_pct']:.1f}%"),
         ("Маржинальность", s["margin_pct"] / 100.0, PCT_FMT, "Чистая прибыль / Выручка"),
         ("Остатки на складе (₽)", s["inventory_value"], RUB_FMT, f"Всего на складе: {s['inventory_units']} шт"),
     ]
+    if tax_regime != "none":
+        kpi_rows.extend([
+            (f"Налог ({tax_labels.get(tax_regime)})", s["tax_amount"], RUB_FMT, "Расчётный налог за период"),
+            ("Прибыль после налога", s["net_profit_after_tax"], RUB_FMT, f"Чистая маржа после налога: {s['net_margin_after_tax_pct']:.2f}%"),
+        ])
+
     for idx, (label, val, num_fmt, note) in enumerate(kpi_rows, start=5):
-        ws1.cell(row=idx, column=1, value=label).font = BOLD_FONT if label in ("Выручка (продажи)", "Чистая прибыль", "Маржинальность") else REGULAR_FONT
+        is_bold = label in ("Выручка (продажи)", "Чистая прибыль", "Маржинальность", "Прибыль после налога")
+        ws1.cell(row=idx, column=1, value=label).font = BOLD_FONT if is_bold else REGULAR_FONT
         c_val = ws1.cell(row=idx, column=2, value=val)
         c_val.number_format = num_fmt
-        c_val.font = BOLD_FONT if label in ("Выручка (продажи)", "Чистая прибыль", "Маржинальность") else REGULAR_FONT
+        c_val.font = BOLD_FONT if is_bold else REGULAR_FONT
         ws1.cell(row=idx, column=3, value=note).font = REGULAR_FONT
         for col in range(1, 4):
             ws1.cell(row=idx, column=col).border = THIN_BORDER
-            if label == "Чистая прибыль":
+            if label in ("Чистая прибыль", "Прибыль после налога"):
                 ws1.cell(row=idx, column=col).fill = SUBHEADER_FILL
 
-    # Сводка по площадкам ниже KPI
-    mp_start = 16
+    mp_start = 5 + len(kpi_rows) + 2
     ws1.cell(row=mp_start, column=1, value="Сравнение по маркетплейсам").font = BOLD_FONT
-    ws1.append([])
     mp_header_row = mp_start + 1
     mp_headers = ["Площадка", "Заказов", "Шт", "Выручка", "FIFO COGS", "Расходы МП", "Прибыль", "Маржа"]
     for col, h in enumerate(mp_headers, start=1):
@@ -114,14 +125,8 @@ def build_excel_report(
 
     for r_idx, mp in enumerate(data["by_marketplace"], start=mp_header_row + 1):
         vals = [
-            mp["marketplace"],
-            mp["orders_count"],
-            mp["units_sold"],
-            mp["revenue"],
-            mp["cogs"],
-            mp["total_expenses"],
-            mp["profit"],
-            mp["margin_pct"] / 100.0,
+            mp["marketplace"], mp["orders_count"], mp["units_sold"],
+            mp["revenue"], mp["cogs"], mp["total_expenses"], mp["profit"], mp["margin_pct"] / 100.0,
         ]
         fmts = [None, INT_FMT, INT_FMT, RUB_FMT, RUB_FMT, RUB_FMT, RUB_FMT, PCT_FMT]
         for col, (v, fmt) in enumerate(zip(vals, fmts), start=1):
@@ -137,7 +142,7 @@ def build_excel_report(
     headers2 = [
         "SKU", "Товар", "Площадка", "Продано шт",
         "Выручка", "Себестоимость FIFO", "Комиссия",
-        "Логистика", "Реклама", "Всего расходы МП", "Прибыль", "Маржа"
+        "Логистика", "Реклама", "Всего расходы МП", "Прибыль", "Маржа", "ДРР", "ROI FIFO"
     ]
     ws2.append(headers2)
     _style_table_header(ws2, 1, len(headers2))
@@ -147,9 +152,9 @@ def build_excel_report(
             row["internal_sku"], row["product_name"], row["marketplace"], row["units_sold"],
             row["revenue"], row["cogs"], row["commission"],
             row["logistics"], row["advertising"], row["total_expenses"],
-            row["profit"], row["margin_pct"] / 100.0,
+            row["profit"], row["margin_pct"] / 100.0, row["drr_pct"] / 100.0, row["roi_pct"] / 100.0,
         ]
-        fmts = [None, None, None, INT_FMT, RUB_FMT, RUB_FMT, RUB_FMT, RUB_FMT, RUB_FMT, RUB_FMT, RUB_FMT, PCT_FMT]
+        fmts = [None, None, None, INT_FMT, RUB_FMT, RUB_FMT, RUB_FMT, RUB_FMT, RUB_FMT, RUB_FMT, RUB_FMT, PCT_FMT, PCT_FMT, PCT_FMT]
         for col, (v, fmt) in enumerate(zip(vals, fmts), start=1):
             c = ws2.cell(row=r_idx, column=col, value=v)
             c.font = REGULAR_FONT
@@ -166,10 +171,11 @@ def build_excel_report(
             c = ws2.cell(row=tot_row, column=col, value=f"=SUM({col_l}2:{col_l}{last_row})")
             c.font = BOLD_FONT
             c.number_format = INT_FMT if col == 4 else RUB_FMT
-        c_m = ws2.cell(row=tot_row, column=12, value=f"=IF(E{tot_row}>0,K{tot_row}/E{tot_row},0)")
-        c_m.font = BOLD_FONT
-        c_m.number_format = PCT_FMT
-        for col in range(1, 13):
+        ws2.cell(row=tot_row, column=12, value=f"=IF(E{tot_row}>0,K{tot_row}/E{tot_row},0)").number_format = PCT_FMT
+        ws2.cell(row=tot_row, column=13, value=f"=IF(E{tot_row}>0,I{tot_row}/E{tot_row},0)").number_format = PCT_FMT
+        ws2.cell(row=tot_row, column=14, value=f"=IF(F{tot_row}>0,K{tot_row}/F{tot_row},0)").number_format = PCT_FMT
+        for col in range(1, 15):
+            ws2.cell(row=tot_row, column=col).font = BOLD_FONT
             ws2.cell(row=tot_row, column=col).fill = TOTAL_FILL
             ws2.cell(row=tot_row, column=col).border = THIN_BORDER
     _autofit_columns(ws2)
