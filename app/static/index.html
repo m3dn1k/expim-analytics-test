@@ -39,7 +39,7 @@
   <div class="lg:hidden sticky top-0 z-30 bg-white border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2 no-print">
     <button onclick="toggleDrawer(true)" class="p-2 rounded-lg hover:bg-slate-100" aria-label="Меню"><svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg></button>
     <div class="font-bold text-slate-900">EXPIM Analytics</div>
-    <button id="mobile-ds-badge" onclick="switchDataset(state.data &amp;&amp; state.data.dataset === 'demo_business' ? 'tz_default' : 'demo_business')" class="text-[11px] font-medium px-2 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">Данные ТЗ</button>
+    <button id="mobile-ds-badge" onclick="cycleDataset()" class="text-[11px] font-medium px-2 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">Данные ТЗ</button>
   </div>
   <div id="drawer-backdrop" onclick="toggleDrawer(false)" class="hidden lg:hidden fixed inset-0 z-40 bg-slate-900/40 no-print"></div>
   <!-- Sidebar (desktop fixed / mobile drawer) -->
@@ -53,9 +53,10 @@
     </div>
     <nav class="flex-1 overflow-y-auto p-3 space-y-1"><button class="tab-btn active w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition text-left" data-tab="dashboard" onclick="openTab('dashboard')"><svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg><span>Дашборд собственника</span></button><button class="tab-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition text-left" data-tab="inventory" onclick="openTab('inventory')"><svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/></svg><span>Остатки и партии (FIFO)</span></button><button class="tab-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition text-left" data-tab="operations" onclick="openTab('operations')"><svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01"/></svg><span>Операции</span></button><button class="tab-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition text-left" data-tab="integrations" onclick="openTab('integrations')"><svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg><span>Интеграции (Ozon / WB)</span></button><button class="tab-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition text-left" data-tab="exports" onclick="openTab('exports')"><svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3M6 20h12a2 2 0 002-2V8l-6-6H6a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg><span>Отчёты и выгрузка</span></button><button class="tab-btn w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition text-left" data-tab="docs" onclick="openTab('docs')"><svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6M7 4h10a2 2 0 012 2v14l-7-3-7 3V6a2 2 0 012-2z"/></svg><span>Архитектура &amp; Ответы</span></button></nav>
     <div class="p-3 border-t border-slate-100 space-y-2">
-      <div class="grid grid-cols-2 rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-medium">
-        <button id="btn-ds-tz" onclick="switchDataset('tz_default')" class="px-2 py-1.5 rounded-md transition">Данные ТЗ</button>
-        <button id="btn-ds-demo" onclick="switchDataset('demo_business')" class="px-2 py-1.5 rounded-md transition">Демо (6 SKU)</button>
+      <div class="grid grid-cols-3 rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-medium">
+        <button id="btn-ds-tz" onclick="switchDataset('tz_default')" class="ds-btn px-1 py-1.5 rounded-md transition">ТЗ</button>
+        <button id="btn-ds-demo" onclick="switchDataset('demo_business')" class="ds-btn px-1 py-1.5 rounded-md transition">Демо (год)</button>
+        <button id="btn-ds-live" onclick="switchDataset('empty_live')" class="ds-btn px-1 py-1.5 rounded-md transition">Мой кабинет</button>
       </div>
       <button onclick="downloadExcel()" class="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">Скачать Excel P&amp;L</button>
     </div>
@@ -124,6 +125,10 @@
          TAB 1: ДАШБОРД СОБСТВЕННИКА
     ════════════════════════════════════════════════════════════════════════ -->
     <section id="tab-dashboard" class="space-y-3">
+      <div id="empty-live-hint" class="hidden rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="text-sm text-indigo-900"><strong>«Мой кабинет» пока пуст.</strong> Подключите read-only ключ Ozon или Wildberries — данные загрузятся только в вашу изолированную сессию.</div>
+        <button onclick="openTab('integrations')" class="px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold">Перейти к интеграции Ozon / WB</button>
+      </div>
       <!-- KPI Cards -->
       <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3">
         <div class="bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-sm print-card">
@@ -395,6 +400,10 @@
                 <input id="oz-seed" type="checkbox" checked class="rounded border-slate-300 text-indigo-600" />
                 <span>Авто-создать стартовый остаток (~45% от цены), если партий ещё нет</span>
               </label>
+              <label class="flex items-center gap-2 text-slate-600 cursor-pointer">
+                <input id="oz-clear" type="checkbox" checked class="rounded border-slate-300 text-indigo-600" />
+                <span>Очистить тестовые данные перед загрузкой (переключиться в «Мой кабинет»)</span>
+              </label>
               <button id="btn-oz-sync" type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition">
                 Синхронизировать Ozon
               </button>
@@ -429,6 +438,10 @@
               <label class="flex items-center gap-2 text-slate-600 cursor-pointer pt-1">
                 <input id="wb-seed" type="checkbox" checked class="rounded border-slate-300 text-indigo-600" />
                 <span>Авто-создать стартовый остаток (~45% от цены), если партий ещё нет</span>
+              </label>
+              <label class="flex items-center gap-2 text-slate-600 cursor-pointer">
+                <input id="wb-clear" type="checkbox" checked class="rounded border-slate-300 text-indigo-600" />
+                <span>Очистить тестовые данные перед загрузкой (переключиться в «Мой кабинет»)</span>
               </label>
               <button id="btn-wb-sync" type="submit" class="w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-sm font-semibold transition">
                 Синхронизировать WB
@@ -741,10 +754,14 @@
       var d = state.data;
       if (!d) return;
 
-      var isDemo = d.dataset === "demo_business";
-      document.getElementById("dataset-badge").textContent = isDemo ? "Демо-бизнес (6 SKU)" : "Данные ТЗ";
-      document.getElementById("btn-ds-tz").className = "px-3 py-1.5 rounded-md transition " + (!isDemo ? "bg-white text-slate-900 shadow-xs font-semibold" : "text-slate-600 hover:text-slate-900");
-      document.getElementById("btn-ds-demo").className = "px-3 py-1.5 rounded-md transition " + (isDemo ? "bg-white text-slate-900 shadow-xs font-semibold" : "text-slate-600 hover:text-slate-900");
+      var dsLabels = { tz_default: "Данные ТЗ", demo_business: "Демо-бизнес (год)", empty_live: "Мой кабинет" };
+      document.getElementById("dataset-badge").textContent = dsLabels[d.dataset] || d.dataset;
+      [["tz_default", "btn-ds-tz"], ["demo_business", "btn-ds-demo"], ["empty_live", "btn-ds-live"]].forEach(function (pair) {
+        var on = d.dataset === pair[0];
+        document.getElementById(pair[1]).className = "ds-btn px-1 py-1.5 rounded-md transition " + (on ? "bg-white text-slate-900 shadow-xs font-semibold" : "text-slate-600 hover:text-slate-900");
+      });
+      var hint = document.getElementById("empty-live-hint");
+      if (hint) hint.classList.toggle("hidden", !(d.dataset === "empty_live" && !d.products.length));
 
       var s = d.summary;
       document.getElementById("kpi-revenue").textContent = fmtRub(s.revenue);
@@ -813,6 +830,7 @@
 
       // P&L Table
       renderPnlTable();
+      renderRest(d);
     }
 
     var pnlMpFilter = "ALL";
@@ -833,10 +851,8 @@
         return;
       }
       var endDate = new Date();
-      if (state.data && state.data.sales && state.data.sales.length) {
-        var maxIso = state.data.sales.reduce(function (acc, item) {
-          return item.sale_date > acc ? item.sale_date : acc;
-        }, "");
+      if (state.data && state.data.filters && state.data.filters.max_sale_date) {
+        var maxIso = state.data.filters.max_sale_date;
         if (maxIso) {
           var parsed = new Date(maxIso + "T00:00:00");
           if (!isNaN(parsed.getTime())) endDate = parsed;
@@ -896,6 +912,9 @@
         }).join("");
       }
 
+    }
+
+    function renderRest(d) {
       // Inventory by Product + Days of Stock
       document.getElementById("inv-products-body").innerHTML = d.inventory_by_product.map(function (p) {
         var dosBadge = '<span class="text-xs text-slate-400">—</span>';
@@ -1081,6 +1100,7 @@
             date_from: document.getElementById("oz-from").value,
             date_to: document.getElementById("oz-to").value,
             auto_seed_opening_stock: document.getElementById("oz-seed").checked,
+            clear_demo_before_sync: document.getElementById("oz-clear").checked,
           }),
         });
         var data = await res.json().catch(function () { return {}; });
@@ -1111,6 +1131,7 @@
             date_from: document.getElementById("wb-from").value,
             date_to: document.getElementById("wb-to").value,
             auto_seed_opening_stock: document.getElementById("wb-seed").checked,
+            clear_demo_before_sync: document.getElementById("wb-clear").checked,
           }),
         });
         var data = await res.json().catch(function () { return {}; });
@@ -1310,6 +1331,12 @@
       await loadDashboard();
     }
 
+    function cycleDataset() {
+      var order = ["tz_default", "demo_business", "empty_live"];
+      var cur = state.data ? order.indexOf(state.data.dataset) : 0;
+      switchDataset(order[(cur + 1) % order.length]);
+    }
+
     async function switchDataset(dataset) {
       var res = await fetch("api/dataset/switch", {
         method: "POST",
@@ -1321,7 +1348,7 @@
         return;
       }
       resetFilters(false);
-      showToast(dataset === "demo_business" ? "Загружен расширенный демо-набор (6 SKU, Ozon/WB)" : "Восстановлены точные данные из ТЗ");
+      showToast(({ demo_business: "Загружен демо-бизнес: годовая история 6 SKU (Ozon/WB)", empty_live: "«Мой кабинет»: чистая база — подключите Ozon / WB во вкладке «Интеграции»", tz_default: "Восстановлены точные данные из ТЗ" })[dataset]);
       await loadDashboard();
     }
 
@@ -1418,7 +1445,7 @@
     renderAll = function () {
       _origRenderAll();
       var mb = document.getElementById("mobile-ds-badge");
-      if (mb && state.data) mb.textContent = state.data.dataset === "demo_business" ? "Демо ⇄" : "Данные ТЗ ⇄";
+      if (mb && state.data) mb.textContent = ({ tz_default: "ТЗ ⇄", demo_business: "Демо ⇄", empty_live: "Кабинет ⇄" })[state.data.dataset] || "⇄";
     };
 
     loadDashboard();

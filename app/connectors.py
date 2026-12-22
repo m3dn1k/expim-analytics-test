@@ -98,6 +98,7 @@ def ingest_operations(
     ops: list[NormalizedSaleOp],
     marketplace_label: str,
     auto_seed_opening_stock: bool = True,
+    clear_existing: bool = False,
 ) -> dict[str, Any]:
     """Идемпотентно загружает операции в БД, при необходимости создаёт стартовый остаток и пересчитывает FIFO."""
     imported = 0
@@ -110,6 +111,9 @@ def ingest_operations(
     ops_sorted = sorted(ops, key=lambda o: (o.sale_date, o.external_id))
 
     with conn:
+        if clear_existing:
+            from app.db import seed_empty_live
+            seed_empty_live(conn)
         for op in ops_sorted:
             exists = conn.execute(
                 "SELECT id FROM sales WHERE external_id = ?", (op.external_id,)
@@ -206,6 +210,7 @@ def sync_ozon(
     date_from: str,
     date_to: str,
     auto_seed_opening_stock: bool = True,
+    clear_existing: bool = False,
 ) -> dict[str, Any]:
     """Read-only синхронизация финансовых транзакций Ozon Seller API v3."""
     url = "https://api-seller.ozon.ru/v3/finance/transaction/list"
@@ -296,7 +301,7 @@ def sync_ozon(
     except httpx.HTTPError as exc:
         raise ConnectorError(f"Сетевая ошибка при обращении к Ozon API: {exc}", status_code=502) from exc
 
-    return ingest_operations(conn, normalized, "Ozon", auto_seed_opening_stock=auto_seed_opening_stock)
+    return ingest_operations(conn, normalized, "Ozon", auto_seed_opening_stock=auto_seed_opening_stock, clear_existing=clear_existing)
 
 
 def sync_wb(
@@ -305,6 +310,7 @@ def sync_wb(
     date_from: str,
     date_to: str,
     auto_seed_opening_stock: bool = True,
+    clear_existing: bool = False,
 ) -> dict[str, Any]:
     """Read-only синхронизация отчёта реализации Wildberries Statistics API v5."""
     url = "https://statistics-api.wildberries.ru/api/v5/supplier/reportDetailByPeriod"
@@ -371,7 +377,7 @@ def sync_wb(
     except httpx.HTTPError as exc:
         raise ConnectorError(f"Сетевая ошибка при обращении к Wildberries API: {exc}", status_code=502) from exc
 
-    return ingest_operations(conn, normalized, "WB", auto_seed_opening_stock=auto_seed_opening_stock)
+    return ingest_operations(conn, normalized, "WB", auto_seed_opening_stock=auto_seed_opening_stock, clear_existing=clear_existing)
 
 
 def sync_demo_pipeline(conn: sqlite3.Connection) -> dict[str, Any]:

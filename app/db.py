@@ -185,52 +185,77 @@ def seed_tz_default(conn: sqlite3.Connection) -> None:
     )
 
 
+def seed_empty_live(conn: sqlite3.Connection) -> None:
+    """Чистый лист «Мой кабинет»: 0 товаров, 0 закупок, 0 продаж (для реального кабинета Ozon/WB)."""
+    clear_all_data(conn)
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('dataset', 'empty_live')"
+    )
+
+
 def seed_demo_business(conn: sqlite3.Connection) -> None:
-    """Расширенный демо-набор: реальный импортный селлер Ozon/WB (6 SKU, 12 партий, 22 продажи)."""
+    """Демо-бизнес: детерминированная годовая история 2026 (6 импортных SKU, 72 партии, 144 продажи Ozon/WB)."""
     clear_all_data(conn)
 
+    # sku, name, category, ozon_id, wb_id, base_cost, base_price, base_units/мес, drr_ozon, drr_wb
     products_spec = [
-        ("CN-VAC-01", "Беспроводной пылесос X1", "Техника для дома", "OZ-44101", "WB-188401"),
-        ("CN-HUM-02", "Умный увлажнитель воздуха", "Климат", "OZ-44102", "WB-188402"),
-        ("CN-ORG-03", "Набор органайзеров (6 шт)", "Хранение", "OZ-44103", "WB-188403"),
-        ("CN-MSG-04", "Массажёр для шеи Pro", "Красота и здоровье", "OZ-44104", "WB-188404"),
-        ("CN-MUG-05", "Термокружка вакуумная 500 мл", "Посуда", "OZ-44105", "WB-188405"),
-        ("CN-LED-06", "LED-лампа для монитора", "Электроника", "OZ-44106", "WB-188406"),
+        ("CN-VAC-01", "Беспроводной пылесос X1", "Техника для дома", "OZ-44101", "WB-188401", 2900.0, 5490.0, 10, 0.07, 0.08),
+        ("CN-HUM-02", "Умный увлажнитель воздуха", "Климат", "OZ-44102", "WB-188402", 1350.0, 2690.0, 14, 0.06, 0.07),
+        ("CN-ORG-03", "Набор органайзеров (6 шт)", "Хранение", "OZ-44103", "WB-188403", 390.0, 1050.0, 26, 0.06, 0.07),
+        ("CN-MSG-04", "Массажёр для шеи Pro", "Красота и здоровье", "OZ-44104", "WB-188404", 1650.0, 2890.0, 9, 0.12, 0.34),
+        ("CN-MUG-05", "Термокружка вакуумная 500 мл", "Посуда", "OZ-44105", "WB-188405", 410.0, 1190.0, 20, 0.05, 0.06),
+        ("CN-LED-06", "LED-лампа для монитора", "Электроника", "OZ-44106", "WB-188406", 980.0, 2390.0, 8, 0.07, 0.08),
     ]
+    # сезонность: весна/осень/декабрь выше, лето спокойнее
+    season = [0.85, 0.9, 1.1, 1.2, 1.0, 0.75, 0.7, 0.8, 1.1, 1.2, 1.15, 1.4]
 
-    pids: dict[str, int] = {}
-    for sku, name, cat, oz_id, wb_id in products_spec:
+    batches: list[tuple] = []
+    sales_rows: list[tuple] = []
+    sale_no = 0
+    for idx, (sku, name, cat, oz_id, wb_id, cost, price, units, drr_oz, drr_wb) in enumerate(products_spec):
         cur = conn.execute(
             "INSERT INTO products (internal_sku, name, category) VALUES (?, ?, ?)",
             (sku, name, cat),
         )
         pid = int(cur.lastrowid)
-        pids[sku] = pid
         conn.executemany(
             """
             INSERT INTO product_marketplace_mappings (product_id, marketplace, external_sku, offer_id)
             VALUES (?, ?, ?, ?)
             """,
-            [
-                (pid, "Ozon", oz_id, f"{sku}-OZ"),
-                (pid, "WB", wb_id, f"{sku}-WB"),
-            ],
+            [(pid, "Ozon", oz_id, f"{sku}-OZ"), (pid, "WB", wb_id, f"{sku}-WB")],
         )
 
-    batches = [
-        (pids["CN-VAC-01"], "2026-11-18", "Shenzhen Tech Ltd (Белый импорт)", 15, 2950.0, "Контейнер #11, landed cost"),
-        (pids["CN-VAC-01"], "2026-12-02", "Shenzhen Tech Ltd (Белый импорт)", 20, 3200.0, "Контейнер #12, рост фрахта"),
-        (pids["CN-HUM-02"], "2026-11-20", "Guangzhou Home Co.", 25, 1350.0, "Партия ноябрь"),
-        (pids["CN-HUM-02"], "2026-12-05", "Guangzhou Home Co.", 20, 1480.0, "Партия декабрь"),
-        (pids["CN-ORG-03"], "2026-11-15", "Yiwu Pack Factory", 40, 390.0, "Базовая закупка"),
-        (pids["CN-ORG-03"], "2026-12-01", "Yiwu Pack Factory", 35, 420.0, "Пополнение перед НГ"),
-        (pids["CN-MSG-04"], "2026-11-22", "Ningbo Wellness", 18, 1650.0, "Партия #1"),
-        (pids["CN-MSG-04"], "2026-12-06", "Ningbo Wellness", 12, 1820.0, "Партия #2 (авиа)"),
-        (pids["CN-MUG-05"], "2026-11-19", "Yongkang Steel", 30, 410.0, "Осенняя поставка"),
-        (pids["CN-MUG-05"], "2026-12-04", "Yongkang Steel", 25, 450.0, "Декабрьская поставка"),
-        (pids["CN-LED-06"], "2026-11-25", "Dongguan Light Co.", 10, 980.0, "Тестовая партия"),
-        (pids["CN-LED-06"], "2026-12-08", "Dongguan Light Co.", 8, 1050.0, "Дозакупка"),
-    ]
+        for m in range(1, 13):
+            qty_month = max(2, round(units * season[m - 1]))
+            q_oz = (qty_month + 1) // 2
+            q_wb = qty_month - q_oz
+            # Партия в начале месяца; себестоимость плавно растёт + колеблется (курс CNY / фрахт)
+            unit_cost = round(cost * (1 + 0.012 * (m - 1)) * (1 + 0.03 * ((m + idx) % 3 - 1)), 2)
+            if sku == "CN-LED-06":
+                purchase_qty = qty_month + (2 if m == 1 else 0)  # в декабре остаётся ~2 шт → алерт out-of-stock
+            else:
+                purchase_qty = qty_month + 1 + (qty_month // 5)
+            p_day = 5 if m == 1 else 2
+            batches.append((pid, f"2026-{m:02d}-{p_day:02d}", "Поставщик Китай (белый импорт)", purchase_qty, unit_cost, f"Партия {m:02d}/2026"))
+
+            month_price = round(price * (1 + 0.006 * (m - 1)) * (0.97 if m in (6, 7) else 1.0), 2)
+            for mp, q, drr, day0 in (("Ozon", q_oz, drr_oz, 8), ("WB", q_wb, drr_wb, 14)):
+                if q <= 0:
+                    continue
+                day = day0 + idx * 2
+                if m == 12:
+                    day = min(day, 18)
+                sale_no += 1
+                revenue = q * month_price
+                commission = round(revenue * (0.17 if mp == "Ozon" else 0.19), 2)
+                logistics = round(q * (95.0 + cost * 0.04), 2)
+                advertising = round(revenue * drr, 2)
+                sales_rows.append((
+                    f"dm:{sale_no:03d}", f"DM-{sale_no:03d}", f"2026-{m:02d}-{day:02d}", mp, pid,
+                    q, month_price, commission, logistics, advertising,
+                ))
+
     conn.executemany(
         """
         INSERT INTO purchase_batches (product_id, purchase_date, supplier, quantity, unit_cost, note)
@@ -238,31 +263,6 @@ def seed_demo_business(conn: sqlite3.Connection) -> None:
         """,
         batches,
     )
-
-    sales_data = [
-        ("dm:001", "DM-001", "2026-12-01", "Ozon", pids["CN-VAC-01"], 6, 5490.0, 4941.0, 1440.0, 2100.0),
-        ("dm:002", "DM-002", "2026-12-03", "WB",   pids["CN-VAC-01"], 5, 5390.0, 4851.0, 1150.0, 1900.0),
-        ("dm:003", "DM-003", "2026-12-07", "Ozon", pids["CN-VAC-01"], 8, 5590.0, 6708.0, 1920.0, 2600.0),
-        ("dm:004", "DM-004", "2026-12-12", "WB",   pids["CN-VAC-01"], 6, 5450.0, 5886.0, 1380.0, 2200.0),
-        ("dm:005", "DM-005", "2026-12-02", "Ozon", pids["CN-HUM-02"], 10, 2690.0, 3766.0, 1500.0, 1800.0),
-        ("dm:006", "DM-006", "2026-12-06", "WB",   pids["CN-HUM-02"], 8, 2590.0, 3729.0, 1280.0, 1650.0),
-        ("dm:007", "DM-007", "2026-12-10", "Ozon", pids["CN-HUM-02"], 9, 2750.0, 3465.0, 1350.0, 1500.0),
-        ("dm:008", "DM-008", "2026-12-15", "WB",   pids["CN-HUM-02"], 7, 2650.0, 3339.0, 1120.0, 1400.0),
-        ("dm:009", "DM-009", "2026-12-01", "WB",   pids["CN-ORG-03"], 18, 990.0, 3029.0, 1620.0, 1200.0),
-        ("dm:010", "DM-010", "2026-12-05", "Ozon", pids["CN-ORG-03"], 15, 1050.0, 2362.0, 1425.0, 950.0),
-        ("dm:011", "DM-011", "2026-12-11", "WB",   pids["CN-ORG-03"], 16, 990.0, 2692.0, 1440.0, 1100.0),
-        ("dm:012", "DM-012", "2026-12-16", "Ozon", pids["CN-ORG-03"], 12, 1090.0, 1962.0, 1140.0, 800.0),
-        ("dm:013", "DM-013", "2026-12-04", "Ozon", pids["CN-MSG-04"], 6, 2890.0, 2601.0, 960.0, 2400.0),
-        ("dm:014", "DM-014", "2026-12-08", "WB",   pids["CN-MSG-04"], 7, 2690.0, 3577.0, 1190.0, 4200.0),
-        ("dm:015", "DM-015", "2026-12-13", "Ozon", pids["CN-MSG-04"], 5, 2950.0, 2212.0, 800.0, 1900.0),
-        ("dm:016", "DM-016", "2026-12-17", "WB",   pids["CN-MSG-04"], 4, 2650.0, 2014.0, 680.0, 2500.0),
-        ("dm:017", "DM-017", "2026-12-03", "Ozon", pids["CN-MUG-05"], 14, 1190.0, 2499.0, 1260.0, 900.0),
-        ("dm:018", "DM-018", "2026-12-09", "WB",   pids["CN-MUG-05"], 12, 1150.0, 2484.0, 1080.0, 1050.0),
-        ("dm:019", "DM-019", "2026-12-14", "Ozon", pids["CN-MUG-05"], 11, 1220.0, 2013.0, 990.0, 750.0),
-        ("dm:020", "DM-020", "2026-12-06", "Ozon", pids["CN-LED-06"], 7, 2390.0, 2342.0, 770.0, 950.0),
-        ("dm:021", "DM-021", "2026-12-11", "WB",   pids["CN-LED-06"], 5, 2290.0, 1946.0, 550.0, 850.0),
-        ("dm:022", "DM-022", "2026-12-18", "Ozon", pids["CN-LED-06"], 4, 2450.0, 1372.0, 440.0, 600.0),
-    ]
     conn.executemany(
         """
         INSERT INTO sales (
@@ -271,7 +271,7 @@ def seed_demo_business(conn: sqlite3.Connection) -> None:
         )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed')
         """,
-        sales_data,
+        sales_rows,
     )
 
     recalculate_fifo(conn)
@@ -280,12 +280,22 @@ def seed_demo_business(conn: sqlite3.Connection) -> None:
     )
 
 
+def switch_dataset(conn: sqlite3.Connection, dataset: str) -> None:
+    if dataset == "demo_business":
+        seed_demo_business(conn)
+    elif dataset == "empty_live":
+        seed_empty_live(conn)
+    else:
+        seed_tz_default(conn)
+
+
 def ensure_initialized(db_path: Path | str | None = None, session_id: str | None = None) -> None:
     conn = get_connection(db_path=db_path, session_id=session_id)
     try:
         init_schema(conn)
         row = conn.execute("SELECT COUNT(*) AS cnt FROM products").fetchone()
-        if row["cnt"] == 0:
+        meta = conn.execute("SELECT value FROM app_meta WHERE key = 'dataset'").fetchone()
+        if row["cnt"] == 0 and not (meta and meta["value"] == "empty_live"):
             with conn:
                 seed_tz_default(conn)
     finally:

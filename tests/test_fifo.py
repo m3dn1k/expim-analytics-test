@@ -294,3 +294,38 @@ def test_per_session_db_isolation_and_wipe(tmp_path: Path, monkeypatch: pytest.M
         new_sid_a = client_a.cookies.get("expim_session")
         assert new_sid_a and new_sid_a != sid_a
         assert client_a.get("/api/dashboard").json()["summary"]["revenue"] == 6900.0
+
+
+
+def test_demo_year_history_and_empty_live(isolated_db: Path):
+    """demo_business: годовая история (месяц < квартал < год); empty_live: пустая база; tz_default цел."""
+    from app.db import seed_demo_business, seed_empty_live
+
+    conn = get_connection(isolated_db)
+    try:
+        with conn:
+            seed_demo_business(conn)
+        month = build_dashboard_report(conn, date_from="2026-11-18", date_to="2026-12-18")["summary"]["revenue"]
+        quarter = build_dashboard_report(conn, date_from="2026-09-18", date_to="2026-12-18")["summary"]["revenue"]
+        year_rep = build_dashboard_report(conn, date_from="2025-12-18", date_to="2026-12-18")
+        assert 0 < month < quarter < year_rep["summary"]["revenue"]
+        assert year_rep["filters"]["min_sale_date"] <= "2026-01-31"
+        assert len(year_rep["sales"]) >= 70
+        assert year_rep["summary"]["inventory_units"] > 0
+        assert any(r["profit"] < 0 for r in year_rep["by_product_marketplace"])
+
+        with conn:
+            seed_empty_live(conn)
+        empty = build_dashboard_report(conn)
+        assert empty["dataset"] == "empty_live"
+        assert empty["summary"]["revenue"] == 0.0
+        assert empty["summary"]["inventory_units"] == 0
+        assert empty["products"] == []
+
+        with conn:
+            seed_tz_default(conn)
+        s = build_dashboard_report(conn)["summary"]
+        assert (s["revenue"], s["cogs"], s["total_expenses"], s["profit"]) == (6900.0, 4000.0, 1290.0, 1610.0)
+        assert s["margin_pct"] == pytest.approx(23.33, abs=0.01)
+    finally:
+        conn.close()

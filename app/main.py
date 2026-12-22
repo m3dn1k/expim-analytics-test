@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.connectors import ConnectorError, sync_demo_pipeline, sync_ozon, sync_wb
 from app.db import (
+    seed_empty_live,
     BASE_DIR,
     SESSION_TTL_SECONDS,
     cleanup_expired_sessions,
@@ -105,6 +106,13 @@ async def session_and_security_middleware(request: Request, call_next):
     return response
 
 
+def _should_clear(conn, flag: bool) -> bool:
+    if not flag:
+        return False
+    row = conn.execute("SELECT value FROM app_meta WHERE key = 'dataset'").fetchone()
+    return (row["value"] if row else "tz_default") in ("tz_default", "demo_business")
+
+
 def _conn_for(request: Request):
     return get_connection(session_id=getattr(request.state, "session_id", None))
 
@@ -142,7 +150,7 @@ class SaleCreate(BaseModel):
 
 
 class DatasetSwitch(BaseModel):
-    dataset: Literal["tz_default", "demo_business"]
+    dataset: Literal["tz_default", "demo_business", "empty_live"]
 
 
 class OzonSyncRequest(BaseModel):
@@ -151,6 +159,7 @@ class OzonSyncRequest(BaseModel):
     date_from: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     date_to: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     auto_seed_opening_stock: bool = True
+    clear_demo_before_sync: bool = True
 
 
 class WbSyncRequest(BaseModel):
@@ -158,6 +167,7 @@ class WbSyncRequest(BaseModel):
     date_from: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     date_to: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     auto_seed_opening_stock: bool = True
+    clear_demo_before_sync: bool = True
 
 
 # ── Веб-интерфейс ────────────────────────────────────────────────────────────
@@ -233,6 +243,7 @@ def integrations_ozon_sync(request: Request, payload: OzonSyncRequest):
             date_from=payload.date_from,
             date_to=payload.date_to,
             auto_seed_opening_stock=payload.auto_seed_opening_stock,
+            clear_existing=_should_clear(conn, payload.clear_demo_before_sync),
         )
     except ConnectorError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
@@ -252,6 +263,7 @@ def integrations_wb_sync(request: Request, payload: WbSyncRequest):
             date_from=payload.date_from,
             date_to=payload.date_to,
             auto_seed_opening_stock=payload.auto_seed_opening_stock,
+            clear_existing=_should_clear(conn, payload.clear_demo_before_sync),
         )
     except ConnectorError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
@@ -454,6 +466,8 @@ def switch_dataset(request: Request, payload: DatasetSwitch):
         with conn:
             if payload.dataset == "demo_business":
                 seed_demo_business(conn)
+            elif payload.dataset == "empty_live":
+                seed_empty_live(conn)
             else:
                 seed_tz_default(conn)
         return {"status": "ok", "dataset": payload.dataset}
