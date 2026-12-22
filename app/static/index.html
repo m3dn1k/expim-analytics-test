@@ -82,6 +82,15 @@
           <input id="f-date-to" type="date" onchange="loadDashboard()" class="px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" />
         </div>
         <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1">Быстрый период</label>
+          <div class="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium">
+            <button type="button" data-period="month" onclick="applyPeriodPreset('month')" class="period-preset-btn px-2.5 py-1.5 rounded-md text-slate-600 hover:text-slate-900 transition">Месяц</button>
+            <button type="button" data-period="quarter" onclick="applyPeriodPreset('quarter')" class="period-preset-btn px-2.5 py-1.5 rounded-md text-slate-600 hover:text-slate-900 transition">Квартал</button>
+            <button type="button" data-period="year" onclick="applyPeriodPreset('year')" class="period-preset-btn px-2.5 py-1.5 rounded-md text-slate-600 hover:text-slate-900 transition">Год</button>
+            <button type="button" data-period="all" onclick="applyPeriodPreset('all')" class="period-preset-btn px-2.5 py-1.5 rounded-md bg-white text-slate-900 shadow-sm font-semibold transition">Всё</button>
+          </div>
+        </div>
+        <div>
           <label class="block text-xs font-medium text-slate-500 mb-1">Площадка</label>
           <select id="f-marketplace" onchange="loadDashboard()" class="px-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-indigo-500">
             <option value="">Все площадки (Ozon + WB)</option>
@@ -807,6 +816,46 @@
     }
 
     var pnlMpFilter = "ALL";
+
+    function applyPeriodPreset(preset) {
+      document.querySelectorAll(".period-preset-btn").forEach(function (btn) {
+        var active = btn.getAttribute("data-period") === preset;
+        btn.className = "period-preset-btn px-2.5 py-1.5 rounded-md transition " + (
+          active ? "bg-white text-slate-900 shadow-sm font-semibold" : "text-slate-600 hover:text-slate-900"
+        );
+      });
+      var fromEl = document.getElementById("f-date-from");
+      var toEl = document.getElementById("f-date-to");
+      if (preset === "all") {
+        fromEl.value = "";
+        toEl.value = "";
+        loadDashboard();
+        return;
+      }
+      var endDate = new Date();
+      if (state.data && state.data.sales && state.data.sales.length) {
+        var maxIso = state.data.sales.reduce(function (acc, item) {
+          return item.sale_date > acc ? item.sale_date : acc;
+        }, "");
+        if (maxIso) {
+          var parsed = new Date(maxIso + "T00:00:00");
+          if (!isNaN(parsed.getTime())) endDate = parsed;
+        }
+      }
+      var startDate = new Date(endDate.getTime());
+      if (preset === "month") startDate.setMonth(startDate.getMonth() - 1);
+      else if (preset === "quarter") startDate.setMonth(startDate.getMonth() - 3);
+      else if (preset === "year") startDate.setFullYear(startDate.getFullYear() - 1);
+      function toIso(dt) {
+        var y = dt.getFullYear();
+        var m = String(dt.getMonth() + 1).padStart(2, "0");
+        var d = String(dt.getDate()).padStart(2, "0");
+        return y + "-" + m + "-" + d;
+      }
+      fromEl.value = toIso(startDate);
+      toEl.value = toIso(endDate);
+      loadDashboard();
+    }
 
     function setPnlMpFilter(mp) {
       pnlMpFilter = mp;
